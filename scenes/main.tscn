@@ -1,0 +1,34 @@
+[gd_scene format=3 uid="uid://bc1dndtuv5rl2"]
+
+[ext_resource type="Script" uid="uid://bcvkclafawmst" path="res://scenes/scene_setup.gd" id="1_setup"]
+[ext_resource type="Script" uid="uid://cgucewqaqx4g4" path="res://building/build_mode.gd" id="2_build"]
+[ext_resource type="Script" uid="uid://cxh58eu7tyujt" path="res://driving/vehicle_spawner.gd" id="3_spawn"]
+
+[node name="Main" type="Node3D" unique_id=1283895934]
+script = ExtResource("1_setup")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=483678906]
+transform = Transform3D(0.866025, -0.433013, 0.25, 0, 0.5, 0.866025, -0.5, -0.75, 0.433013, 0, 8, 0)
+light_energy = 1.4
+shadow_enabled = true
+
+[node name="OmniLight3D" type="OmniLight3D" parent="." unique_id=970277897]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6, 4)
+light_energy = 0.4
+omni_range = 20.0
+
+[node name="Camera3D" type="Camera3D" parent="." unique_id=2027858434]
+transform = Transform3D(1, 0, 0, 0, 0.707107, -0.707107, 0, 0.707107, 0.707107, 0, 10, 10)
+current = true
+
+[node name="Floor" type="StaticBody3D" parent="." unique_id=192130713]
+
+[node name="FloorMesh" type="MeshInstance3D" parent="Floor" unique_id=1109817188]
+
+[node name="FloorCollision" type="CollisionShape3D" parent="Floor" unique_id=1514956309]
+
+[node name="BuildMode" type="Node3D" parent="." unique_id=2133319741]
+script = ExtResource("2_build")
+
+[node name="VehicleSpawner" type="Node3D" parent="." unique_id=184073826]
+script = ExtResource("3_spawn")

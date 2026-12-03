@@ -1,0 +1,27 @@
+# Godot 4 ignores
+.godot/
+.mono/
+data_*/
+*.translation
+
+# Export & builds
+exports/
+export_presets.cfg
+
+# Temporary, decompiled & external reference directories
+scratch/
+ref/
+user/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+*.log
+*.swp
+*~
+
+# Credentials
+credentials.env
+.env

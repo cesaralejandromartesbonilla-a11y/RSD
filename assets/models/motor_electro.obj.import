@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://8lnr6d0pmo2t"
+path="res://.godot/imported/motor_electro.obj-997d642b41f53ae6462154c7d8604eb6.mesh"
+
+[deps]
+
+files=["res://.godot/imported/motor_electro.obj-997d642b41f53ae6462154c7d8604eb6.mesh"]
+
+source_file="res://assets/models/motor_electro.obj"
+dest_files=["res://.godot/imported/motor_electro.obj-997d642b41f53ae6462154c7d8604eb6.mesh", "res://.godot/imported/motor_electro.obj-997d642b41f53ae6462154c7d8604eb6.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

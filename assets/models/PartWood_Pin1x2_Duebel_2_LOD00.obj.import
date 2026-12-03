@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://defr18uukecb"
+path="res://.godot/imported/PartWood_Pin1x2_Duebel_2_LOD00.obj-04fd7aa30ace53edf7d2577aa21a76d0.mesh"
+
+[deps]
+
+files=["res://.godot/imported/PartWood_Pin1x2_Duebel_2_LOD00.obj-04fd7aa30ace53edf7d2577aa21a76d0.mesh"]
+
+source_file="res://assets/models/PartWood_Pin1x2_Duebel_2_LOD00.obj"
+dest_files=["res://.godot/imported/PartWood_Pin1x2_Duebel_2_LOD00.obj-04fd7aa30ace53edf7d2577aa21a76d0.mesh", "res://.godot/imported/PartWood_Pin1x2_Duebel_2_LOD00.obj-04fd7aa30ace53edf7d2577aa21a76d0.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://evh4gyap76hx"
+path="res://.godot/imported/axis_mid.001.obj-941cf1713457a745982cbb2476c33fd5.mesh"
+
+[deps]
+
+files=["res://.godot/imported/axis_mid.001.obj-941cf1713457a745982cbb2476c33fd5.mesh"]
+
+source_file="res://assets/models/axis_mid.001.obj"
+dest_files=["res://.godot/imported/axis_mid.001.obj-941cf1713457a745982cbb2476c33fd5.mesh", "res://.godot/imported/axis_mid.001.obj-941cf1713457a745982cbb2476c33fd5.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

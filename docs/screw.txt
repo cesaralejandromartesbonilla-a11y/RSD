@@ -1,0 +1,38 @@
+
+
+estas son notas que e recopilado con el tiempo,
+la idea es que las redactes para un proyecto tipo MVP con planes para una evolucion completa.
+
+
+Hace falta comentar sobre las fisicas de fluidos en vehiculos por ejemplo su resistencia aerodamica o su carga aerodamica junto a otros datos como la flotabilidad.
+Despues pasaria por una revision y optimizacion, pir ejemplo tener varios raycast que chocan con la carroceria a distintas velocidades afectando que tanto siguen la forma del vehiculo, 
+lo idoneo sera crear 2 versiones una estatica que simplemente vive junto al plano y el otri que es tiempo de ejecucion, 
+su trabajo es verificar que los raycasts y sus seguimiento de la forma este intacto de lo contrario rehace desde el punto de cambio.
+Junto a esta verificacion deberian existir una seria de checks, de preferencia con una hud que de feedback de lo que esta calculando, 
+cada seccion deberia tener su propio validador por ejemplo la aerodamica esta separada de la hidrodinamica o la relacion de transmicion esta separada del calculo de la secuencia de marchas, 
+todo esto y mas sucede antes de generar el vehiculo, 
+por asi decirlo es una etapa donde el calculo en ejecucion se deja ya precalculado y asi en el juego puede generar un ladrillo con esas stats mejorandi mucho el rendimiento, 
+y ese es el objetivo precalcular y disipar la carga por el tiempo ( por esa razon no calculamos todo de golpe ).
+Un tema a sentarse y desarrollar es integrar una factoria al los vehiculos o mejor dicho crear estructuras con exactamente el mismo sistema que los vehiculos, 
+por ejemplo un horno o una fabrica de procesado.
+Un detalle que observe es que las ruedas delanteras pivotan y las ruedas traseras no, ese no es el problema el problema es que lo hacen automaticamente, 
+propongo tomar un tiempo para discutir como implementarlo de tal forma que el proyecto no entienda que es una rueda o que es un tren motriz solo entienda entradas y reaccion, 
+ahi nace la siguiente idea, trata de añadir muchas mejoras de calidad de vida como el modo mirror o que se pueda desplazar con WASD dentro del modo construccion o 
+el poder asignar entradas especificas a cada bloque que lo permita, digo entrada por que el jugador genera entradas pero tambien un altimetro, 
+un velocimetro y posteriormente puertas logicas.
+
+despues del documento, estos temas e ideas seran documentadas ahora pero desarrolladas despues, los detalles o problemas deberian tener un orden para ser solucionados.
+
+observe que los engranajes grandes y medianos no poseen una colision correcta, osea que visualmente traspasan bloques y ejes como si no existieran.
+un detalle que observe con la escena actual que se usa para el taller es que casi todo es generado por codigo incluso el suelo,
+asi que me vino la pregunta de ¿ tienes acceso a los MCP y skills preparadas para estos trabajos ?.
+despues de ese descubrimiento se me ocurrio revisar la hud y observe un detalle que se me olvido mencionar, y es que cuando me refiero a modo construccion y modo edicion ( cincel, extensor, etc. )
+me referia a que la hud actual ( ej. hud del modo construccion ) se desplase hacia abajo y suba la siguiente hud ( ej. hud del modo edicion ), 
+la razon de hacer asi es poder reutilizar todos los inputs para acciones similares o herramientas ordenadas del 1 al 8 ( en un futuro pueda que existan mas ).
+al revisar como funcionan los ejes alargados con "X" observe que los engranajes y ruedas suelen acoplarse el anclajes ya determinados ( osea 1 esquina,2 medio y 3 esquina ) pero no se escalan ( osea un eje de 8 voxeles debe tener 8 anclajes )
+se me ocurrieron 2 ideas a raiz de generar todo por codigo,
+1. es crear mapas casi aleatorios ( estos se aleatorizan solo cuando el jugador presione un boton o guardar el mapa ):
+la idea es crear mapas de ruido y filtrarlos hasta obtener lineas bien definidas, despues le sigue el proceso de "pavimentacion" que es casi como si el path tubiera inercia haciendo una curda de 180 grados agresiva en dos de 90 grados mas suave.
+2. un creador de mapas: la idea es aplicar el mismo sistema detras de los vehiculos, con algunas adaptaciones para generar paths ( con la posibilidad de usar la "pavimentacion" ),
+en esencia la idea es usar chunks horizontales y verticales, ya esa con huecos o mazisos a los que se les puede usar el modo edicion ( aqui viene una nueva herramienta "la carretera" )
+

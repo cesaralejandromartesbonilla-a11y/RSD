@@ -1,0 +1,19 @@
+[gd_scene format=3 uid="uid://barjfasgirska"]
+
+[ext_resource type="Script" path="res://tests/physical/harness_runner.gd" id="1_runner"]
+[ext_resource type="PackedScene" path="res://tests/physical/physical_harness_arena.tscn" id="2_arena"]
+[ext_resource type="Script" path="res://driving/vehicle_spawner.gd" id="3_spawner"]
+[ext_resource type="Script" path="res://tests/physical/harness_dispatcher.gd" id="4_dispatcher"]
+
+[node name="HarnessRunner" type="Node3D"]
+script = ExtResource("1_runner")
+
+[node name="PhysicalHarnessArena" parent="." instance=ExtResource("2_arena")]
+
+[node name="VehicleSpawner" type="Node3D" parent="."]
+script = ExtResource("3_spawner")
+
+[node name="HarnessDispatcher" type="Node" parent="."]
+script = ExtResource("4_dispatcher")
+settle_time_sec = 0.2
+auto_throttle = true
