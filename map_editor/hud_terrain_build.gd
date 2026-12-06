@@ -10,10 +10,21 @@ signal save_map_requested()
 signal load_map_requested()
 signal sculpt_mode_toggled()
 signal brush_radius_changed(delta: float)
+signal voxel_brush_selected(mode_idx: int)
+signal voxel_mode_toggled()
+signal structure_mode_toggled()
+signal structure_preset_selected(idx: int)
+signal structure_rotate_requested()
+signal structure_demolish_toggled()
+signal structure_snap_toggled()
+signal structure_undo_requested()
+signal structure_clear_requested()
 signal ore_type_cycled()
 signal road_finish_requested()
 signal road_undo_requested()
 signal road_clear_requested()
+signal road_v3_toggled()
+signal road_v3_cfg_changed(key: String, val: Variant)
 signal clear_terrain_requested()
 
 const TOOLS: Array[Dictionary] = [
@@ -25,15 +36,46 @@ const TOOLS: Array[Dictionary] = [
 
 var _active_tool_idx: int = 1
 var _tool_buttons: Array[Button] = []
+var _struct_buttons: Array[Button] = []
+var _terrain_row: HBoxContainer
+var _struct_row: HBoxContainer
 var _info_label: Label
 var _preview_label: Label
 var _context_hbox: HBoxContainer
 var _bar_root: Control
+var _bottom_panel: PanelContainer
+var _preview_row: HBoxContainer
+var _sculpt_top_panel: PanelContainer
+var _btn_smooth: Button
+var _btn_flatten: Button
+var _sculpt_toggle_btn: Button
+var _voxel_toggle_btn: Button
+var _shortcuts_btn: Button
+var _shortcuts_panel: PanelContainer
+var _shortcuts_label: Label
+var _shortcuts_open: bool = false
+var _road_top_panel: PanelContainer
+var _race_road_btn: Button
+var _road_config_btn: Button
+var _road_config_panel: PanelContainer
+var _road_config_open: bool = false
+var _road_spinboxes: Dictionary = {}
 
 # Estado visual reflejado en la barra contextual
 var _sculpt_lowering: bool = false
 var _brush_radius: float = 8.0
 var _ore_label: String = "Hierro"
+var _voxel_enabled: bool = false
+var _voxel_brush_mode: int = 0
+var _structure_mode: bool = false
+var _structure_preset_idx: int = 0
+var _structure_yaw: float = 0.0
+var _structure_demolish: bool = false
+var _structure_snap: bool = true
+var _road_v3_enabled: bool = true
+
+const VOXEL_BRUSH_LABELS: Array[String] = ["⬆ Añadir", "⬇ Cavar", "〰️ Suavizar", "▬ Aplanar"]
+const STRUCTURE_LABELS: Array[String] = ["🧱 Bloque", "📐 Rampa", "🏛️ Pilar", "🌉 Puente", "🚧 Muro", "⚡ Plataforma", "🚩 Spawn"]
 
 func _ready() -> void:
 	layer = 10
@@ -47,10 +89,10 @@ func _build_ui() -> void:
 	_bar_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_bar_root)
 
-	var bottom_panel := PanelContainer.new()
-	bottom_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom_panel.custom_minimum_size = Vector2(0, 126)
-	bottom_panel.offset_top = -126.0
+	_bottom_panel = PanelContainer.new()
+	_bottom_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_bottom_panel.custom_minimum_size = Vector2(0, 52)
+	_bottom_panel.offset_top = -52.0
 
 	var panel_sb := StyleBoxFlat.new()
 	panel_sb.bg_color = Color(0.06, 0.08, 0.12, 0.92)
@@ -60,32 +102,33 @@ func _build_ui() -> void:
 	panel_sb.content_margin_right = 14.0
 	panel_sb.content_margin_top = 6.0
 	panel_sb.content_margin_bottom = 6.0
-	bottom_panel.add_theme_stylebox_override("panel", panel_sb)
-	_bar_root.add_child(bottom_panel)
+	_bottom_panel.add_theme_stylebox_override("panel", panel_sb)
+	_bar_root.add_child(_bottom_panel)
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 5)
-	bottom_panel.add_child(vbox)
+	_bottom_panel.add_child(vbox)
 
-	# Fila 0: Barra de Vista Previa Contextual + Controles Rápidos de la herramienta activa
-	var preview_row := HBoxContainer.new()
-	preview_row.add_theme_constant_override("separation", 10)
-	preview_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_child(preview_row)
+	# Fila 0: Controles Rápidos de la herramienta activa (oculta si no hay botones)
+	_preview_row = HBoxContainer.new()
+	_preview_row.add_theme_constant_override("separation", 10)
+	_preview_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(_preview_row)
 
 	_preview_label = Label.new()
+	_preview_label.visible = false
 	_preview_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.78))
-	preview_row.add_child(_preview_label)
+	_preview_row.add_child(_preview_label)
 
 	_context_hbox = HBoxContainer.new()
 	_context_hbox.add_theme_constant_override("separation", 6)
-	preview_row.add_child(_context_hbox)
+	_preview_row.add_child(_context_hbox)
 
-	# Fila 1: Botones principales de herramientas [1..4] + Guardar/Cargar
-	var tools_hbox := HBoxContainer.new()
-	tools_hbox.add_theme_constant_override("separation", 8)
-	tools_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_child(tools_hbox)
+	# Fila 1A: Botones principales de herramientas Terreno [1..4] + Alternar Estructuras + Guardar/Cargar
+	_terrain_row = HBoxContainer.new()
+	_terrain_row.add_theme_constant_override("separation", 8)
+	_terrain_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(_terrain_row)
 
 	for i in range(TOOLS.size()):
 		var t_info: Dictionary = TOOLS[i]
@@ -94,23 +137,288 @@ func _build_ui() -> void:
 		btn.tooltip_text = t_info["desc"]
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		btn.custom_minimum_size = Vector2(165, 32)
+		btn.custom_minimum_size = Vector2(155, 32)
 		var tool_idx: int = i
 		btn.pressed.connect(func(): select_tool(tool_idx))
-		tools_hbox.add_child(btn)
+		_terrain_row.add_child(btn)
 		_tool_buttons.append(btn)
 
-	var btn_save := _make_aux_btn("💾 Guardar", func(): save_map_requested.emit())
-	tools_hbox.add_child(btn_save)
-	var btn_load := _make_aux_btn("📂 Cargar", func(): load_map_requested.emit())
-	tools_hbox.add_child(btn_load)
+	var btn_to_struct := _make_aux_btn("🏗️ Estructuras [G]", func(): structure_mode_toggled.emit())
+	btn_to_struct.custom_minimum_size = Vector2(138, 32)
+	_terrain_row.add_child(btn_to_struct)
+	_terrain_row.add_child(_make_aux_btn("💾 Guardar", func(): save_map_requested.emit()))
+	_terrain_row.add_child(_make_aux_btn("📂 Cargar", func(): load_map_requested.emit()))
 
-	# Fila 2: Telemetría y atajos
+	# Fila 1B: HUD Alterna de Estructuras [1..6] + Volver a Terreno
+	_struct_row = HBoxContainer.new()
+	_struct_row.add_theme_constant_override("separation", 6)
+	_struct_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_struct_row.visible = false
+	vbox.add_child(_struct_row)
+
+	for i in range(STRUCTURE_LABELS.size()):
+		var p_idx: int = i
+		var sbtn := _make_aux_btn("[%d] %s" % [i + 1, STRUCTURE_LABELS[i]], func(): structure_preset_selected.emit(p_idx))
+		sbtn.custom_minimum_size = Vector2(124, 32)
+		_struct_row.add_child(sbtn)
+		_struct_buttons.append(sbtn)
+
+	var btn_to_terr := _make_aux_btn("🌍 Terreno [G]", func(): structure_mode_toggled.emit())
+	btn_to_terr.custom_minimum_size = Vector2(124, 32)
+	_struct_row.add_child(btn_to_terr)
+	_struct_row.add_child(_make_aux_btn("💾 Guardar", func(): save_map_requested.emit()))
+	_struct_row.add_child(_make_aux_btn("📂 Cargar", func(): load_map_requested.emit()))
+
+	# Fila 2: Telemetría oculta para barra limpia (referencia mantenida para compatibilidad)
 	_info_label = Label.new()
+	_info_label.visible = false
 	_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_info_label.add_theme_color_override("font_color", Color(0.75, 0.82, 0.88))
-	_info_label.text = "WASD: Paneo | Q/E: Altura | Clic Der: Rotar cámara | [1..4]: Herramientas | [F5]: Taller"
 	vbox.add_child(_info_label)
+
+	_build_sculpt_floating_hud(panel_sb)
+	_build_road_floating_hud(panel_sb)
+
+func _build_road_floating_hud(base_sb: StyleBoxFlat) -> void:
+	var box_sb := base_sb.duplicate() as StyleBoxFlat
+	box_sb.border_width_top = 1
+	box_sb.set_border_width_all(1)
+	box_sb.set_corner_radius_all(6)
+	box_sb.content_margin_left = 8.0; box_sb.content_margin_right = 8.0
+	box_sb.content_margin_top = 8.0; box_sb.content_margin_bottom = 8.0
+
+	# Panel superior izquierdo: Nueva Vía / Limpiar Vías (solo visible en Road Tool)
+	_road_top_panel = PanelContainer.new()
+	_road_top_panel.name = "RoadTopLeftPanel"
+	_road_top_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_road_top_panel.offset_left = 14.0
+	_road_top_panel.offset_top = 56.0
+	_road_top_panel.add_theme_stylebox_override("panel", box_sb)
+	_bar_root.add_child(_road_top_panel)
+
+	var r_vbox := VBoxContainer.new()
+	r_vbox.add_theme_constant_override("separation", 6)
+	_road_top_panel.add_child(r_vbox)
+
+	var btn_new := _make_aux_btn("➕ Nueva Vía", func(): road_finish_requested.emit())
+	btn_new.custom_minimum_size = Vector2(130, 32)
+	r_vbox.add_child(btn_new)
+
+	var btn_clr := _make_aux_btn("🧹 Limpiar Vías", func(): road_clear_requested.emit())
+	btn_clr.custom_minimum_size = Vector2(130, 32)
+	r_vbox.add_child(btn_clr)
+
+	# Botón inferior izquierdo: race road: on/off
+	_race_road_btn = _make_aux_btn("🏎️ race road: on", func(): road_v3_toggled.emit())
+	_race_road_btn.name = "RoadRaceToggleBtn"
+	_race_road_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_race_road_btn.offset_left = 14.0
+	_race_road_btn.offset_right = 166.0
+	_race_road_btn.offset_bottom = -60.0
+	_race_road_btn.offset_top = -96.0
+	_bar_root.add_child(_race_road_btn)
+
+	# Botón inferior derecho: Config
+	_road_config_btn = _make_aux_btn("⚙️ config", func():
+		_road_config_open = not _road_config_open
+		_sync_sculpt_floating_hud()
+	)
+	_road_config_btn.name = "RoadConfigBtn"
+	_road_config_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_road_config_btn.offset_left = -126.0
+	_road_config_btn.offset_right = -14.0
+	_road_config_btn.offset_bottom = -60.0
+	_road_config_btn.offset_top = -96.0
+	_bar_root.add_child(_road_config_btn)
+
+	# Panel de ajustes v3_cfg encima del botón config
+	_road_config_panel = PanelContainer.new()
+	_road_config_panel.name = "RoadConfigPanel"
+	_road_config_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_road_config_panel.offset_left = -336.0
+	_road_config_panel.offset_right = -14.0
+	_road_config_panel.offset_bottom = -102.0
+	_road_config_panel.offset_top = -340.0
+	_road_config_panel.add_theme_stylebox_override("panel", box_sb)
+	_road_config_panel.visible = false
+	_bar_root.add_child(_road_config_panel)
+
+	var cfg_vbox := VBoxContainer.new()
+	cfg_vbox.add_theme_constant_override("separation", 6)
+	_road_config_panel.add_child(cfg_vbox)
+
+	var cfg_title := Label.new()
+	cfg_title.text = "⚙️ Ajustes de Carretera (V3)"
+	cfg_title.add_theme_color_override("font_color", Color(0.45, 0.95, 0.78))
+	cfg_vbox.add_child(cfg_title)
+
+	var specs: Array[Dictionary] = [
+		{ "key": "tier_max_bank_deg",  "label": "Peralte máx. amplio (°)",    "min": 0.0,  "max": 65.0,  "step": 1.0, "val": 32.0,  "is_int": false },
+		{ "key": "tier_cap_small_deg", "label": "Peralte máx. cerrado (°)",   "min": 0.0,  "max": 45.0,  "step": 1.0, "val": 8.0,   "is_int": false },
+		{ "key": "cap_radius_lo",      "label": "Radio curva cerrada (m)",    "min": 5.0,  "max": 200.0, "step": 5.0, "val": 30.0,  "is_int": false },
+		{ "key": "cap_radius_hi",      "label": "Radio curva amplia (m)",     "min": 10.0, "max": 400.0, "step": 5.0, "val": 120.0, "is_int": false },
+		{ "key": "banked_radius_m",    "label": "Radio máx. con peralte (m)", "min": 10.0, "max": 500.0, "step": 10.0,"val": 160.0, "is_int": false },
+		{ "key": "tier_substeps",      "label": "Suavizado escalones",        "min": 1.0,  "max": 10.0,  "step": 1.0, "val": 3.0,   "is_int": true  },
+	]
+	for sp: Dictionary in specs:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl := Label.new()
+		lbl.text = sp["label"]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+		var sb := SpinBox.new()
+		sb.min_value = sp["min"]
+		sb.max_value = sp["max"]
+		sb.step = sp["step"]
+		sb.value = sp["val"]
+		sb.custom_minimum_size = Vector2(92, 26)
+		var k: String = sp["key"]
+		var as_int: bool = sp["is_int"]
+		sb.value_changed.connect(func(v: float):
+			road_v3_cfg_changed.emit(k, int(roundi(v)) if as_int else v)
+		)
+		row.add_child(sb)
+		cfg_vbox.add_child(row)
+		_road_spinboxes[k] = sb
+
+func _build_sculpt_floating_hud(base_sb: StyleBoxFlat) -> void:
+	# Panel superior izquierdo: Suavizar / Aplanar (solo visible con Pincel Relieve activo)
+	_sculpt_top_panel = PanelContainer.new()
+	_sculpt_top_panel.name = "SculptTopLeftPanel"
+	_sculpt_top_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_sculpt_top_panel.offset_left = 14.0
+	_sculpt_top_panel.offset_top = 56.0
+	var top_sb := base_sb.duplicate() as StyleBoxFlat
+	top_sb.border_width_top = 1
+	top_sb.set_border_width_all(1)
+	top_sb.set_corner_radius_all(6)
+	top_sb.content_margin_left = 8.0; top_sb.content_margin_right = 8.0
+	top_sb.content_margin_top = 8.0; top_sb.content_margin_bottom = 8.0
+	_sculpt_top_panel.add_theme_stylebox_override("panel", top_sb)
+	_bar_root.add_child(_sculpt_top_panel)
+
+	var top_vbox := VBoxContainer.new()
+	top_vbox.add_theme_constant_override("separation", 6)
+	_sculpt_top_panel.add_child(top_vbox)
+
+	_btn_smooth = _make_aux_btn("〰️ Suavizar", func(): voxel_brush_selected.emit(2))
+	_btn_smooth.custom_minimum_size = Vector2(118, 32)
+	top_vbox.add_child(_btn_smooth)
+
+	_btn_flatten = _make_aux_btn("▬ Aplanar", func(): voxel_brush_selected.emit(3))
+	_btn_flatten.custom_minimum_size = Vector2(118, 32)
+	top_vbox.add_child(_btn_flatten)
+
+	# Botón inferior izquierdo sobre Añadir/Cavar: Voxel ON/OFF
+	_voxel_toggle_btn = _make_aux_btn("🧱 Voxel: ON", func(): voxel_mode_toggled.emit())
+	_voxel_toggle_btn.name = "SculptVoxelToggle"
+	_voxel_toggle_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_voxel_toggle_btn.offset_left = 14.0
+	_voxel_toggle_btn.offset_right = 142.0
+	_voxel_toggle_btn.offset_bottom = -102.0
+	_voxel_toggle_btn.offset_top = -138.0
+	_bar_root.add_child(_voxel_toggle_btn)
+
+	# Botón inferior izquierdo sobre la barra: Añadir <-> Cavar (alterna al presionar)
+	_sculpt_toggle_btn = _make_aux_btn("⬆ Añadir", func(): _on_sculpt_toggle_pressed())
+	_sculpt_toggle_btn.name = "SculptAddDigToggle"
+	_sculpt_toggle_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_sculpt_toggle_btn.offset_left = 14.0
+	_sculpt_toggle_btn.offset_right = 142.0
+	_sculpt_toggle_btn.offset_bottom = -60.0
+	_sculpt_toggle_btn.offset_top = -96.0
+	_bar_root.add_child(_sculpt_toggle_btn)
+
+	# Esquina superior derecha: Botón colapsable [F1] Atajos
+	_shortcuts_btn = _make_aux_btn("⌨️ [F1] Atajos", func(): toggle_shortcuts_panel())
+	_shortcuts_btn.name = "TerrainShortcutsBtn"
+	_shortcuts_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_shortcuts_btn.offset_left = -142.0
+	_shortcuts_btn.offset_right = -14.0
+	_shortcuts_btn.offset_top = 12.0
+	_shortcuts_btn.offset_bottom = 44.0
+	_bar_root.add_child(_shortcuts_btn)
+
+	_shortcuts_panel = PanelContainer.new()
+	_shortcuts_panel.name = "TerrainShortcutsPanel"
+	_shortcuts_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_shortcuts_panel.offset_left = -250.0
+	_shortcuts_panel.offset_right = -14.0
+	_shortcuts_panel.offset_top = 50.0
+	_shortcuts_panel.add_theme_stylebox_override("panel", top_sb)
+	_shortcuts_panel.visible = false
+	_bar_root.add_child(_shortcuts_panel)
+
+	_shortcuts_label = Label.new()
+	_shortcuts_label.add_theme_color_override("font_color", Color(0.85, 0.94, 0.92))
+	_shortcuts_label.text = ""
+	_shortcuts_panel.add_child(_shortcuts_label)
+
+func toggle_shortcuts_panel() -> void:
+	_shortcuts_open = not _shortcuts_open
+	if _shortcuts_panel:
+		_shortcuts_panel.visible = _shortcuts_open
+	_update_shortcuts_text()
+
+func _update_shortcuts_text() -> void:
+	if _shortcuts_label == null:
+		return
+	if _structure_mode:
+		_shortcuts_label.text = "Clic Izq: Colocar / Demoler\n[R]: Rotar 45°\n[X]: Modo Demoler\n[1..7]: Elegir Estructura\n[G]: Volver a Terreno"
+		return
+	match _active_tool_idx:
+		0:
+			_shortcuts_label.text = "Clic Izq: Esculpir\nShift + Clic: Invertir\n[Tab]: Rotar pincel\nMantener [R] + Mouse: Radio +/-\nDer / Rueda: Cámara"
+		1:
+			_shortcuts_label.text = "Clic Izq: Poner RoadNode\nCtrl+Z / Backspace: Deshacer\nEnter: Nueva vía\nDer / Rueda: Cámara"
+		2:
+			_shortcuts_label.text = "Clic Izq: Colocar veta\n[Tab]: Cambiar mena\nDer / Rueda: Cámara"
+		3:
+			_shortcuts_label.text = "Clic en Regenerar: Nuevo mundo\n[G]: Modo Estructuras\nCtrl+S / Ctrl+L: Guardar/Cargar"
+
+func _on_sculpt_toggle_pressed() -> void:
+	if _voxel_enabled:
+		var next_mode := 1 if _voxel_brush_mode == 0 else 0
+		voxel_brush_selected.emit(next_mode)
+	else:
+		sculpt_mode_toggled.emit()
+
+func _sync_sculpt_floating_hud() -> void:
+	var show_sculpt: bool = (_active_tool_idx == 0 and not _structure_mode)
+	if _sculpt_top_panel:
+		_sculpt_top_panel.visible = show_sculpt and _voxel_enabled
+		if _btn_smooth:
+			_btn_smooth.modulate = Color(0.55, 1.0, 0.78) if _voxel_brush_mode == 2 else Color.WHITE
+		if _btn_flatten:
+			_btn_flatten.modulate = Color(0.55, 1.0, 0.78) if _voxel_brush_mode == 3 else Color.WHITE
+	if _sculpt_toggle_btn:
+		_sculpt_toggle_btn.visible = show_sculpt
+		if _voxel_enabled:
+			var is_dig := (_voxel_brush_mode == 1)
+			_sculpt_toggle_btn.text = "⬇ Cavar" if is_dig else "⬆ Añadir"
+			if _voxel_brush_mode == 0:
+				_sculpt_toggle_btn.modulate = Color(0.55, 1.0, 0.78)
+			elif _voxel_brush_mode == 1:
+				_sculpt_toggle_btn.modulate = Color(1.0, 0.72, 0.45)
+			else:
+				_sculpt_toggle_btn.modulate = Color(0.85, 0.90, 0.95)
+		else:
+			_sculpt_toggle_btn.text = "⬇ Hundir" if _sculpt_lowering else "⬆ Elevar"
+			_sculpt_toggle_btn.modulate = Color(1.0, 0.72, 0.45) if _sculpt_lowering else Color(0.55, 1.0, 0.78)
+	if _voxel_toggle_btn:
+		_voxel_toggle_btn.visible = show_sculpt
+		_voxel_toggle_btn.text = "🧱 Voxel: ON" if _voxel_enabled else "🧱 Voxel: OFF"
+		_voxel_toggle_btn.modulate = Color(0.55, 1.0, 0.78) if _voxel_enabled else Color(0.85, 0.85, 0.85)
+	var show_road: bool = (_active_tool_idx == 1 and not _structure_mode)
+	if _road_top_panel: _road_top_panel.visible = show_road
+	if _race_road_btn:
+		_race_road_btn.visible = show_road
+		_race_road_btn.text = "🏎️ race road: on" if _road_v3_enabled else "🏎️ race road: off"
+		_race_road_btn.modulate = Color(0.55, 1.0, 0.78) if _road_v3_enabled else Color(0.85, 0.85, 0.85)
+	if _road_config_btn: _road_config_btn.visible = show_road
+	if _road_config_panel: _road_config_panel.visible = show_road and _road_config_open
+	_update_shortcuts_text()
 
 func _make_aux_btn(title: String, cb: Callable) -> Button:
 	var b := Button.new()
@@ -147,8 +455,6 @@ func select_tool(idx: int) -> void:
 
 	_rebuild_context_bar()
 	tool_selected.emit(idx)
-	if idx == 3:
-		generate_requested.emit()
 
 func update_preview_state(sculpt_lowering: bool, radius: float, ore_name: String) -> void:
 	_sculpt_lowering = sculpt_lowering
@@ -156,32 +462,73 @@ func update_preview_state(sculpt_lowering: bool, radius: float, ore_name: String
 	_ore_label = ore_name
 	_rebuild_context_bar()
 
+func set_voxel_brush_state(voxel_enabled: bool, brush_mode: int) -> void:
+	_voxel_enabled = voxel_enabled
+	_voxel_brush_mode = clampi(brush_mode, 0, VOXEL_BRUSH_LABELS.size() - 1)
+	_rebuild_context_bar()
+
+func set_road_v3_state(enabled: bool) -> void:
+	_road_v3_enabled = enabled
+	_rebuild_context_bar()
+
+func set_structure_hud_state(active: bool, preset_idx: int, yaw_deg: float, demolish: bool, snap: bool) -> void:
+	_structure_mode = active
+	_structure_preset_idx = clampi(preset_idx, 0, STRUCTURE_LABELS.size() - 1)
+	_structure_yaw = yaw_deg
+	_structure_demolish = demolish
+	_structure_snap = snap
+	if _terrain_row: _terrain_row.visible = not active
+	if _struct_row: _struct_row.visible = active
+	for i in range(_struct_buttons.size()):
+		_struct_buttons[i].modulate = Color(0.55, 1.0, 0.78) if i == _structure_preset_idx else Color.WHITE
+	_rebuild_context_bar()
+
 func _rebuild_context_bar() -> void:
 	if _context_hbox == null or _preview_label == null:
 		return
+	_sync_sculpt_floating_hud()
 	for ch in _context_hbox.get_children():
 		_context_hbox.remove_child(ch)
 		ch.queue_free()
 
-	match _active_tool_idx:
-		0:
-			var mode_str := "⬇ Hundir" if _sculpt_lowering else "⬆ Elevar"
-			_preview_label.text = "👁️ Vista Previa: Anillo 3D sobre el suelo [%s | Radio: %.0fm] — Clic Izq: Esculpir | Shift+Clic: Invertir" % [mode_str, _brush_radius]
-			_context_hbox.add_child(_make_aux_btn(mode_str, func(): sculpt_mode_toggled.emit()))
-			_context_hbox.add_child(_make_aux_btn("Radio -", func(): brush_radius_changed.emit(-2.0)))
-			_context_hbox.add_child(_make_aux_btn("Radio +", func(): brush_radius_changed.emit(2.0)))
-		1:
-			_preview_label.text = "👁️ Vista Previa: Trazado curvo dinámico (Azul=OK R>=25m | Ámbar=Suavizado) — Clic Izq: Poner Nodo | Backspace: Deshacer"
-			_context_hbox.add_child(_make_aux_btn("↩ Deshacer", func(): road_undo_requested.emit()))
-			_context_hbox.add_child(_make_aux_btn("✅ Nueva Vía", func(): road_finish_requested.emit()))
-			_context_hbox.add_child(_make_aux_btn("🧹 Limpiar Vías", func(): road_clear_requested.emit()))
-		2:
-			_preview_label.text = "👁️ Vista Previa: Fantasma de cristal 3D [%s] (Verde=Válido | Rojo=En vía) — Clic Izq: Colocar Veta" % _ore_label
-			_context_hbox.add_child(_make_aux_btn("💎 Mena: %s" % _ore_label, func(): ore_type_cycled.emit()))
-		3:
-			_preview_label.text = "👁️ Vista Previa: Relieve 5x5 chunks (320x320m) con FastNoiseLite, terraplén vial y vetas minerales"
-			_context_hbox.add_child(_make_aux_btn("🎲 Regenerar", func(): generate_requested.emit()))
-			_context_hbox.add_child(_make_aux_btn("🧹 Limpiar Todo", func(): clear_terrain_requested.emit()))
+	if _structure_mode:
+		var s_name := STRUCTURE_LABELS[_structure_preset_idx]
+		var act_str := "🗑️ Demoler" if _structure_demolish else "🔨 Colocar"
+		_preview_label.text = "🏗️ Estructuras [%s | Rot: %.0f° | %s] — Clic Izq: Ejecutar | [R]: Rotar | [X]: Demoler" % [s_name, _structure_yaw, act_str]
+		_context_hbox.add_child(_make_aux_btn("🔄 Rotar [R]", func(): structure_rotate_requested.emit()))
+		_context_hbox.add_child(_make_aux_btn(act_str + " [X]", func(): structure_demolish_toggled.emit()))
+		_context_hbox.add_child(_make_aux_btn("🧲 Snap: ON" if _structure_snap else "🧲 Snap: OFF", func(): structure_snap_toggled.emit()))
+		_context_hbox.add_child(_make_aux_btn("↩ Deshacer", func(): structure_undo_requested.emit()))
+		_context_hbox.add_child(_make_aux_btn("🧹 Limpiar", func(): structure_clear_requested.emit()))
+	else:
+		match _active_tool_idx:
+			0:
+				if _voxel_enabled:
+					var b_name := VOXEL_BRUSH_LABELS[_voxel_brush_mode]
+					_preview_label.text = "⛰️ %s | Radio: %.0fm" % [b_name, _brush_radius]
+				else:
+					var mode_str := "⬇ Hundir" if _sculpt_lowering else "⬆ Elevar"
+					_preview_label.text = "⛰️ %s | Radio: %.0fm" % [mode_str, _brush_radius]
+			1:
+				_preview_label.text = "👁️ Vista Previa: Trazado V3 Acordeón (Catmull-Rom + PCHIP + Peralte) — Clic Izq: Nodo | Backspace: Deshacer" if _road_v3_enabled else "👁️ Vista Previa: Trazado curvo dinámico — Clic Izq: Poner Nodo | Backspace: Deshacer"
+			2:
+				_preview_label.text = "👁️ Vista Previa: Fantasma de cristal 3D [%s] (Verde=Válido | Rojo=En vía) — Clic Izq: Colocar Veta" % _ore_label
+				_context_hbox.add_child(_make_aux_btn("💎 Mena: %s" % _ore_label, func(): ore_type_cycled.emit()))
+			3:
+				_preview_label.text = "👁️ Vista Previa: Relieve 5x5 chunks (320x320m) con FastNoiseLite, terraplén vial y vetas minerales"
+				_context_hbox.add_child(_make_aux_btn("🎲 Regenerar", func(): generate_requested.emit()))
+				var map_mode_btn := _make_aux_btn("🧱 Mapa: Voxel" if _voxel_enabled else "🗺️ Mapa: Default", func(): voxel_mode_toggled.emit())
+				map_mode_btn.custom_minimum_size = Vector2(128, 30)
+				_context_hbox.add_child(map_mode_btn)
+				_context_hbox.add_child(_make_aux_btn("🧹 Limpiar Todo", func(): clear_terrain_requested.emit()))
+
+	var has_ctx: bool = _context_hbox.get_child_count() > 0
+	if _preview_row:
+		_preview_row.visible = has_ctx
+	if _bottom_panel:
+		var h: float = 88.0 if has_ctx else 52.0
+		_bottom_panel.custom_minimum_size = Vector2(0, h)
+		_bottom_panel.offset_top = -h
 
 func set_info_text(txt: String) -> void:
 	if _info_label:

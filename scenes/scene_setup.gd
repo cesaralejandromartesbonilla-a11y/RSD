@@ -167,6 +167,8 @@ func _setup_terrain_build_mode() -> void:
 	if _terrain_build_mode.has_signal("world_state_changed"):
 		_terrain_build_mode.world_state_changed.connect(_on_world_state_changed)
 	add_child(_terrain_build_mode)
+	if _terrain_build_mode.has_method("set_voxel_mode_enabled"):
+		_terrain_build_mode.call("set_voxel_mode_enabled", true)
 
 func _on_world_state_changed(has_terrain: bool, _has_roads: bool) -> void:
 	if _state == GameState.BUILD_TERRAIN:
@@ -347,7 +349,10 @@ func _input(event: InputEvent) -> void:
 				return
 			elif ke.keycode == KEY_F1:
 				get_viewport().set_input_as_handled()
-				_toggle_shortcuts()
+				if _state == GameState.BUILD_TERRAIN and _terrain_build_mode and _terrain_build_mode.has_method("toggle_shortcuts_panel"):
+					_terrain_build_mode.call("toggle_shortcuts_panel")
+				else:
+					_toggle_shortcuts()
 				return
 			elif ke.keycode == KEY_F5:
 				get_viewport().set_input_as_handled()
@@ -375,14 +380,14 @@ func _input(event: InputEvent) -> void:
 			if ke.keycode == KEY_S:
 				get_viewport().set_input_as_handled()
 				if _state == GameState.BUILD_TERRAIN and _terrain_build_mode:
-					_terrain_build_mode.call("save_map", "user://maps/default_map.rsdmap")
+					_terrain_build_mode.call("open_save_dialog")
 				else:
 					_open_save_blueprint()
 				return
 			elif ke.keycode == KEY_L:
 				get_viewport().set_input_as_handled()
 				if _state == GameState.BUILD_TERRAIN and _terrain_build_mode:
-					_terrain_build_mode.call("load_map", "user://maps/default_map.rsdmap")
+					_terrain_build_mode.call("open_load_dialog")
 				else:
 					_open_load_blueprint()
 				return
@@ -431,14 +436,27 @@ func _enter_build() -> void:
 	_drive_target = null   # detener el seguimiento de cámara
 	if _terrain_build_mode and _terrain_build_mode.has_method("deactivate"):
 		_terrain_build_mode.call("deactivate")
-	_set_generated_world_active(false)
-	_set_workshop_floor_enabled(true)
+	var has_custom_spawn := false
+	var workshop_pos := Vector3.ZERO
+	var workshop_yaw := 0.0
+	if _terrain_build_mode and _terrain_build_mode.has_method("get_vehicle_spawn_transform"):
+		var sp_info: Dictionary = _terrain_build_mode.call("get_vehicle_spawn_transform")
+		if sp_info.get("has_spawn", false):
+			has_custom_spawn = true
+			workshop_pos = sp_info["position"] + Vector3(0.0, 0.35, 0.0)
+			workshop_yaw = float(sp_info.get("yaw_deg", 0.0))
+	_set_generated_world_active(has_custom_spawn)
+	_set_workshop_floor_enabled(not has_custom_spawn)
+	if has_custom_spawn and _terrain_build_mode and _terrain_build_mode.has_method("bake_voxel_for_drive"):
+		_terrain_build_mode.call("bake_voxel_for_drive", workshop_pos)
 	if _mode_switch_menu and _mode_switch_menu.has_method("set_active_mode"):
 		_mode_switch_menu.call("set_active_mode", GameState.BUILD)
 	if _build_mode:
 		_build_mode.visible      = true
 		_build_mode.process_mode = Node.PROCESS_MODE_INHERIT
-		if _build_mode.has_method("_apply_camera"):
+		if _build_mode.has_method("set_workshop_origin"):
+			_build_mode.call("set_workshop_origin", workshop_pos, workshop_yaw)
+		elif _build_mode.has_method("_apply_camera"):
 			_build_mode.call("_apply_camera")
 		if _build_mode.has_method("recalculate_powertrain"):
 			_build_mode.call("recalculate_powertrain")
@@ -542,8 +560,18 @@ func _try_enter_drive() -> void:
 	_set_generated_world_active(has_world)
 	_set_workshop_floor_enabled(not has_world)
 	var effective_spawn := spawn_position
-	if has_world and _terrain_build_mode.has_method("get_spawn_height_at"):
+	var custom_spawn_yaw := 0.0
+	var has_custom_spawn := false
+	if _terrain_build_mode and _terrain_build_mode.has_method("get_vehicle_spawn_transform"):
+		var sp_info: Dictionary = _terrain_build_mode.call("get_vehicle_spawn_transform")
+		if sp_info.get("has_spawn", false):
+			has_custom_spawn = true
+			effective_spawn = sp_info["position"] + Vector3(0.0, 1.6, 0.0)
+			custom_spawn_yaw = float(sp_info.get("yaw_deg", 0.0))
+	if not has_custom_spawn and has_world and _terrain_build_mode.has_method("get_spawn_height_at"):
 		effective_spawn.y = float(_terrain_build_mode.call("get_spawn_height_at", spawn_position.x, spawn_position.z)) + 1.6
+	if has_world and _terrain_build_mode and _terrain_build_mode.has_method("bake_voxel_for_drive"):
+		_terrain_build_mode.call("bake_voxel_for_drive", effective_spawn)
 
 	# Ocultar el BuildMode (bloques estáticos) mientras conducimos
 	if _build_mode:
@@ -553,6 +581,8 @@ func _try_enter_drive() -> void:
 	# Spawnear el vehículo físico articulado
 	if _vehicle_spawner and _vehicle_spawner.has_method("spawn_from_graph"):
 		_vehicle_spawner.call("spawn_from_graph", VehicleGraph, effective_spawn)
+		if has_custom_spawn and not is_zero_approx(custom_spawn_yaw) and _vehicle_spawner.get("vehicle_root") != null:
+			(_vehicle_spawner.get("vehicle_root") as Node3D).rotation_degrees.y = custom_spawn_yaw
 		var target: Node3D = null
 		if _vehicle_spawner.get("chassis") != null:
 			target = _vehicle_spawner.get("chassis") as Node3D

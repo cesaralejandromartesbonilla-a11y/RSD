@@ -9,9 +9,31 @@ extends RefCounted
 
 const InertialRoadGeneratorScript = preload("res://map_editor/inertial_road_generator.gd")
 const RoadMeshBuilderScript = preload("res://map_editor/road_mesh_builder.gd")
+const RoadV3BuilderScript = preload("res://map_editor/road_v3_builder.gd")
 
 const JUNCTION_SNAP_DISTANCE: float = 4.0
 
+var use_v3_road: bool = true
+
+## Parametros del generador V3 (escala sandbox). Con banked_enabled las curvas cerradas
+## se parten en escalones por velocidad; accordion_enabled pliega los que sobran.
+## Cualquier clave que quites usa el valor por defecto de road_v3_builder.gd.
+var v3_cfg: Dictionary = {
+	"banked_enabled": true,
+	"accordion_enabled": true,
+	"design_speed_kmh": 130.0,
+	"tier_speeds_kmh": [40.0, 85.0, 140.0],
+	"friction_design": 0.75,        # el peralte solo cubre lo que la friccion NO da
+	"banked_radius_m": 160.0,       # solo curvas con radio menor a esto pueden llevar peralte
+	"banked_total_width": 12.0,     # ancho total de los escalones juntos
+	"banked_blend_m": 30.0,
+	"smooth_curv_m": 14.0,
+	"tier_max_bank_deg": 32.0,      # tope en curvas amplias y rapidas
+	"tier_cap_small_deg": 8.0,      # tope en curvas cerradas (zonas lentas)
+	"cap_radius_lo": 30.0,          # radio donde el tope vale tier_cap_small_deg
+	"cap_radius_hi": 120.0,         # radio donde el tope llega a tier_max_bank_deg
+	"tier_substeps": 3,             # sub-escalones por escalon (rampa, no muro)
+}
 var completed_roads: Array[Dictionary] = []    ## [{"waypoints": Array[Vector3], "closed": bool}]
 var current_waypoints: Array[Vector3] = []
 var current_closed: bool = false
@@ -125,14 +147,29 @@ func rebuild_network(world_root: Node3D) -> Array[Curve3D]:
 			var key := Vector2i(roundi(p.x * 0.5), roundi(p.z * 0.5))
 			node_hit_counts[key] = {"count": node_hit_counts.get(key, {}).get("count", 0) + 1, "pos": p}
 
-		var res = InertialRoadGeneratorScript.generate_road(wps, r_info["closed"])
-		if r_idx == roads_to_build.size() - 1:
-			last_road_result = res
-		if res.success and res.curve:
-			all_curves.append(res.curve)
-			var road_node := RoadMeshBuilderScript.build_road_node(res.curve, {"closed_loop": r_info["closed"]})
-			road_node.name = "RoadSegment_%d" % r_idx
-			_roads_container.add_child(road_node)
+		if use_v3_road:
+			var v3_res: Dictionary = RoadV3BuilderScript.build_v3_road_node(wps, r_info["closed"], v3_cfg)
+			var res := InertialRoadGeneratorScript.RoadResult.new()
+			res.curve = v3_res["curve"]
+			res.total_length = float(v3_res["total_length"])
+			res.min_detected_radius = float(v3_res["min_radius"])
+			res.success = (res.total_length > 0.5)
+			if r_idx == roads_to_build.size() - 1:
+				last_road_result = res
+			if res.success and res.curve:
+				all_curves.append(res.curve)
+				var road_node: Node3D = v3_res["node"]
+				road_node.name = "RoadSegment_%d" % r_idx
+				_roads_container.add_child(road_node)
+		else:
+			var res = InertialRoadGeneratorScript.generate_road(wps, r_info["closed"])
+			if r_idx == roads_to_build.size() - 1:
+				last_road_result = res
+			if res.success and res.curve:
+				all_curves.append(res.curve)
+				var road_node := RoadMeshBuilderScript.build_road_node(res.curve, {"closed_loop": r_info["closed"]})
+				road_node.name = "RoadSegment_%d" % r_idx
+				_roads_container.add_child(road_node)
 
 	# Generar empalmes procedurales T/X en nodos compartidos por >= 2 tramos
 	for j_info: Dictionary in node_hit_counts.values():

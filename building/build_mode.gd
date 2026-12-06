@@ -746,7 +746,7 @@ func _update_ghost() -> void:
 					var fwd := PartConfig.get_direction_vector(cfg.direction)
 					var fwd_world := Vector3(fwd)
 					var axle_center := Vector3(cfg.position) * micro_cell_size
-					var hit_pos: Vector3 = result.get("position", axle_center)
+					var hit_pos: Vector3 = to_local(result.get("position", to_global(axle_center)))
 					var dist: float = (hit_pos - axle_center).dot(fwd_world)
 					var offset_micro: float = dist / micro_cell_size
 					var snapped_offset: int = int(round(offset_micro / float(step))) * step
@@ -759,11 +759,11 @@ func _update_ghost() -> void:
 					effective_dir = cfg.direction
 				else:
 					# Golpeó un bloque colocado u otra pieza — colocar en la celda adyacente según el paso
-					var normal: Vector3 = result.get("normal", Vector3.UP)
+					var normal: Vector3 = (global_basis.inverse() * result.get("normal", Vector3.UP)).normalized()
 					gp = cfg.position + _normal_to_grid_offset(normal, step)
 			else:
-				# Golpeó el piso u otro collider — snap a Y = 0 (micro o macro según Shift)
-				var hit_pos: Vector3 = result.get("position", Vector3.ZERO)
+				# Golpeó el piso u otro collider — snap a Y = 0 local (micro o macro según Shift)
+				var hit_pos: Vector3 = to_local(result.get("position", global_position))
 				if is_shift_pressed:
 					gp = Vector3i(
 						int(round(hit_pos.x / micro_cell_size)),
@@ -777,13 +777,13 @@ func _update_ghost() -> void:
 						int(round(hit_pos.z / cell_size)) * PartData.SUBDIVISIONS
 					)
 		else:
-			# Sin colisión — fallback al plano Y = 0
-			var plane := Plane(Vector3.UP, 0.0)
+			# Sin colisión — fallback al plano Y = global_position.y
+			var plane := Plane(Vector3.UP, global_position.y)
 			var hit: Variant = plane.intersects_ray(ray_o, ray_d)
 			if hit == null:
 				_ghost.visible = false
 				return
-			var hv := hit as Vector3
+			var hv := to_local(hit as Vector3)
 			if is_shift_pressed:
 				gp = Vector3i(
 					int(round(hv.x / micro_cell_size)),
@@ -1411,16 +1411,21 @@ func set_axle_length(new_len: int) -> void:
 func get_selected_direction() -> int:
 	return selected_direction
 
+func set_workshop_origin(world_pos: Vector3, yaw_deg: float = 0.0) -> void:
+	position = world_pos
+	rotation_degrees.y = yaw_deg
+	focus_camera_on_vehicle()
+
 func focus_camera_on_vehicle() -> void:
 	## Centra la cámara orbital sobre el centro de masa del vehículo.
 	var configs: Array = VehicleGraph.get_all_configs()
-	if configs.is_empty():
-		_orbit_pivot = Vector3.ZERO
-	else:
+	var local_center := Vector3.ZERO
+	if not configs.is_empty():
 		var sum := Vector3.ZERO
 		for c: Variant in configs:
 			sum += Vector3((c as PartConfig).position)
-		_orbit_pivot = (sum / float(configs.size())) * micro_cell_size
+		local_center = (sum / float(configs.size())) * micro_cell_size
+	_orbit_pivot = to_global(local_center) if is_inside_tree() else (position + local_center)
 	_apply_camera()
 
 # ─── Sync con VehicleGraph ─────────────────────────────────────────────────────

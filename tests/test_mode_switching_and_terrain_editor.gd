@@ -75,8 +75,8 @@ func _test_hud_terrain_build() -> void:
 
 	var gen_called := [false]
 	hud.generate_requested.connect(func(): gen_called[0] = true)
-	hud.select_tool(3) # Generar mapa
-	assert(gen_called[0], "Herramienta 3 debe emitir generate_requested")
+	hud.select_tool(3) # Seleccionar herramienta Generar mapa (no regenera automáticamente)
+	assert(not gen_called[0], "Seleccionar herramienta 3 no debe regenerar automáticamente")
 
 	hud.queue_free()
 	print("   ✅ HudTerrainBuild validado: paleta de 4 herramientas, descripciones y señales")

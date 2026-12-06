@@ -61,6 +61,21 @@ func apply(fallback_owner: Node = null) -> void:
 		return
 	var yr := deg_to_rad(yaw)
 	var pr := deg_to_rad(pitch)
-	camera.position = target + Vector3(dist * cos(pr) * sin(yr), dist * sin(pr), dist * cos(pr) * cos(yr))
+	var desired_pos := target + Vector3(dist * cos(pr) * sin(yr), dist * sin(pr), dist * cos(pr) * cos(yr))
+	if camera.is_inside_tree() and camera.get_world_3d():
+		var space := camera.get_world_3d().direct_space_state
+		if space != null:
+			# Evita que la cámara atraviese el terreno al hacer zoom o bajar pitch
+			var q_los := PhysicsRayQueryParameters3D.create(target + Vector3(0, 1.5, 0), desired_pos)
+			var hit_los := space.intersect_ray(q_los)
+			if not hit_los.is_empty():
+				desired_pos = hit_los["position"] + hit_los.get("normal", Vector3.UP) * 1.2
+			var q_down := PhysicsRayQueryParameters3D.create(desired_pos + Vector3(0, 20.0, 0), desired_pos - Vector3(0, 2.0, 0))
+			var hit_down := space.intersect_ray(q_down)
+			if not hit_down.is_empty():
+				var min_y: float = float(hit_down["position"].y) + 1.5
+				if desired_pos.y < min_y:
+					desired_pos.y = min_y
+	camera.position = desired_pos
 	if camera.is_inside_tree():
 		camera.look_at(target, Vector3.UP)
