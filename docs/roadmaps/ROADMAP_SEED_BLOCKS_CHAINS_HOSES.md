@@ -8,6 +8,8 @@
 ## 1. Punto de Partida Actual en `main`
 
 - **Catálogo e IDs (`core/part_enums.gd`):** Ya contempla identificadores compatibles con *Screw Drivers* para motores avanzados (`PART_MOTOR_V_ENGINE = 260`, `PART_MOTOR_DUKE_ENGINE = 304`, `PART_MOTOR_ROTARY_V1 = 201`, `PART_MOTOR_PNEUMATIC_1 = 123`), cadena/orugas (`PART_GEAR_CHAIN = 305`, `PART_TANK_TRACKS = 310`, `PART_TANK_TRACK_WHEEL = 152`) y bloques de factoría (`360..365`), pero muchos carecen todavía de geometría detallada, comportamiento físico propio o conexión visual en `PartMeshFactory` y `PowertrainSolver`.
+- **Compuestos de Rodaje y Superficies (`core/part_data.gd` + `driving/surface_material_detector.gd`):** Tras la fusión de `feature/terrain-build-expansion`, `PartData.get_wheel_compound()` ya asigna compuestos (`slick`, `street`, `mud_terrain`) consumidos por `VehicleSpawner` y la matriz `SurfaceMaterialDetector.TIRE_SURFACE_MULT` sobre 6 superficies (`asphalt`, `wet_asphalt`, `dirt`, `gravel`, `grass`, `mud`).
+- **Terreno, Rampas y Gálibos (`map_editor/`):** El mundo soporta relieve Voxel SDF, pintura de biomas (`BiomeSplatMap`), rampas/serpentinas (`max_grade` 14%–18%), túneles arqueados y arcos de meta `RaceGateBuilder` (`8.5m × 4.6m`).
 - **Fábrica Visual (`core/part_mesh_factory.gd`):** Construye geometrías modulares básicas para bloques, ejes, engranajes, un bloque motor unificado, placas aero y máquinas de factoría.
 - **Tren Motriz y Cableado:** `PowertrainSolver` resuelve ejes coaxiales y engranajes coplanares; `InputBus` maneja señales lógicas entre cabina y actuadores.
 
@@ -22,15 +24,17 @@
     - *Combustión / V-Engine / Rotativo:* Cárter, cilindros en línea o en V con **pistones/poleas/ventilador animados** cuya frecuencia siga `current_rpm`, colectores de escape y toma de aire.
     - *Neumáticos:* Acumulador, manómetro/pistones y puertos de entrada de presión.
 - **Diferenciación Mecánica en `PartData` / `DriveController`:**
-  - Curvas de par e inercia propias por familia (eléctrico: par instantáneo desde 0 RPM; combustión: pico a medio/alto régimen con sonido/vibración o escape; V-Engine: alto par con mayor masa).
+  - Curvas de par e inercia propias por familia (eléctrico: par instantáneo desde 0 RPM; combustión: pico a medio/alto régimen con sonido/vibración o escape; V-Engine: alto par con mayor masa), calibradas para ascensos prolongados en **rampas y serpentinas V3** (`max_grade` $0.14$–$0.18$).
   - Puertos explícitos en el bloque (salida de eje motriz + puerto auxiliar de alimentación/manguera).
+  - Respetar gálibos viales (`8.5m × 4.6m` de arcos `RaceGateBuilder` y bóvedas de túnel Voxel) al definir envolventes de motores grandes (`V-Engine`, `Duke`, `Fusion`).
 
 ### 🔹 Bloque B — Sistema de Cadenas (`PART_GEAR_CHAIN` y/o Orugas)
 - **Variante 1 — Transmisión por Cadena entre Ejes Distantes:**
   - Permitir unir un piñón (`PART_GEAR_CHAIN = 305`) con otro piñón coplanar separado en el chasis sin necesidad de llenar el espacio intermedio con engranajes.
-  - Cálculo en `PowertrainSolver`: detección de pares enlazados, relación de transmisión por número de dientes, **malla procedural de eslabones cerrados** recorriendo ambas poleas/piñones con animación sincronizada a la velocidad angular y límite de tensión.
+  - Cálculo en `PowertrainSolver`: detección de pares enlazados, relación de transmisión por número de dientes, **malla procedural de eslabones cerrados** recorriendo ambas poleas/piñones con animación sincronizada a la velocidad angular y límite de tensión bajo carga en rampa.
 - **Variante 2 — Orugas Todoterreno (`PART_TANK_TRACKS` / `PART_TANK_TRACK_WHEEL`):**
-  - Tren de rodaje multi-rueda envuelto por una cadena continua con tracción alta en superficies blandas (barro $\mu=0.35$, hierba $\mu=0.45$) y dirección diferencial (*skid steering*).
+  - Tren de rodaje multi-rueda envuelto por una cadena continua con dirección diferencial (*skid steering*).
+  - **Integración obligatoria con `TIRE_SURFACE_MULT`:** Registrar compuesto dedicado (ej. `"track"`) en `PartData.get_wheel_compound()` y `SurfaceMaterialDetector.TIRE_SURFACE_MULT` (alta tracción en `mud`/`dirt`/`grass` y penalización/tope realista en `asphalt`), cubriendo también `PART_WHEEL_TRACTOR = 193`.
 
 ### 🔹 Bloque C — Sistema de Mangueras y Conductos Flexibles ("Hoses")
 - **Trazado y Geometría:**
@@ -38,7 +42,7 @@
   - Herramienta de colocación/borrado en `BuildMode` (submodo dedicado o integración limpia en `WIRING` sin inflar `build_mode.gd`) y persistencia completa en `BlueprintManager` (`.rsd`).
 - **Funcionalidad Física / Lógica (a decidir según diseño):**
   - *Mangueras de Fluidos/Potencia:* Suministro de combustible desde tanque a motores de combustión, aire comprimido hacia motores neumáticos o presión hidráulica hacia pistones/actuadores.
-  - *Ductos Logísticos Flexibles (Etapa 6):* Transporte de menas/materiales entre máquinas no alineadas en línea recta (alternativa curva a las cintas transportadoras).
+  - *Ductos Logísticos Flexibles (Etapa 6):* Transporte de menas/materiales entre máquinas no alineadas en línea recta (alternativa curva a las cintas transportadoras), con puerto compatible para futura conexión vehículo $\leftrightarrow$ **estación/refinería fija del mapa** (pendiente en Ronda 2 de Terreno).
 
 ### 🔹 Bloque D — Renovación de Bloques Estructurales, Mecánicos y Catálogo
 - **Piezas Mecánicas Articuladas:**
