@@ -232,7 +232,10 @@ func apply_brush(
 			_voxel_tool.set("mode", 1) # VoxelTool.MODE_REMOVE
 			_voxel_tool.call("do_sphere", world_pos, r)
 		BrushMode.SMOOTH:
-			_voxel_tool.call("smooth_sphere", world_pos, r, 2)
+			var sm_str := clampf(strength, 0.05, 1.0)
+			var blur_r: int = 1 if sm_str <= 0.65 else 2
+			_voxel_tool.set("sdf_strength", sm_str)
+			_voxel_tool.call("smooth_sphere", world_pos, r, blur_r)
 		BrushMode.FLATTEN:
 			_apply_flatten_brush(world_pos, r, clampf(strength * 0.35, 0.15, 0.85), flatten_target_y)
 		_:
@@ -288,10 +291,35 @@ func get_height_at(wx: float, wz: float) -> float:
 		return float(vhit["position"].y)
 	return 0.0
 
+func get_terrain_only_height_at(wx: float, wz: float) -> float:
+	if not has_terrain():
+		return 0.0
+	var vhit := raycast(Vector3(wx, 120.0, wz), Vector3.DOWN, 260.0)
+	if vhit["hit"]:
+		return float(vhit["position"].y)
+	return 0.0
+
+func carve_tunnel_bore(world_pos: Vector3, radius: float) -> void:
+	if not has_terrain() or _voxel_tool == null:
+		return
+	ensure_editable_base()
+	_voxel_tool.set("sdf_strength", 1.0)
+	_voxel_tool.set("mode", 1) # VoxelTool.MODE_REMOVE
+	_voxel_tool.call("do_sphere", world_pos, clampf(radius, 2.5, 10.0))
+	if _baked_loader != null:
+		_baked_loader.mark_dirty_region(world_pos, radius)
+
+func get_material() -> ShaderMaterial:
+	return _material
+
 func _create_triplanar_material() -> ShaderMaterial:
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
+uniform sampler2D u_biome_splat : filter_linear, repeat_disable;
+uniform float u_splat_world_min = -512.0;
+uniform float u_splat_world_size = 1024.0;
+
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 
@@ -309,8 +337,25 @@ void fragment() {
 
 	vec3 col = mix(rock_col, dirt_col, smoothstep(0.45, 0.75, slope));
 	col = mix(col, grass_col, smoothstep(0.78, 0.92, slope));
+	float rough = mix(0.92, 0.78, smoothstep(0.5, 0.9, slope));
+
+	vec2 splat_uv = clamp((v_world_pos.xz - vec2(u_splat_world_min)) / u_splat_world_size, vec2(0.0), vec2(1.0));
+	vec4 sp = texture(u_biome_splat, splat_uv);
+	float sp_sum = sp.r + sp.g + sp.b + sp.a;
+	if (sp_sum > 0.01) {
+		vec3 mud_col    = vec3(0.20, 0.13, 0.08) + grid * 0.35;
+		vec3 p_grass    = vec3(0.20, 0.44, 0.16) + grid;
+		vec3 p_dirt     = vec3(0.48, 0.33, 0.20) + grid * 0.6;
+		vec3 gravel_col = vec3(0.46, 0.45, 0.43) + grid * 1.1;
+		vec3 painted_col = (mud_col * sp.r + p_grass * sp.g + p_dirt * sp.b + gravel_col * sp.a) / sp_sum;
+		float w = smoothstep(0.05, 0.45, clamp(sp_sum, 0.0, 1.0));
+		col = mix(col, painted_col, w);
+		float painted_rough = (0.36 * sp.r + 0.82 * sp.g + 0.88 * sp.b + 0.96 * sp.a) / sp_sum;
+		rough = mix(rough, painted_rough, w);
+	}
+
 	ALBEDO = col;
-	ROUGHNESS = mix(0.92, 0.78, smoothstep(0.5, 0.9, slope));
+	ROUGHNESS = rough;
 }
 """
 	var mat := ShaderMaterial.new()
@@ -409,3 +454,25 @@ func unbake_static_terrain() -> void:
 	if _terrain != null and is_instance_valid(_terrain):
 		_terrain.visible = true
 		_terrain.set("generate_collisions", true)
+
+func capture_region_buffer(world_pos: Vector3, radius: float) -> Dictionary:
+	ensure_editable_base()
+	if _voxel_tool == null or not ClassDB.class_exists("VoxelBuffer"):
+		return {}
+	var pad_r: int = ceili(radius) + 3
+	var origin := Vector3i(floori(world_pos.x) - pad_r, floori(world_pos.y) - pad_r, floori(world_pos.z) - pad_r)
+	var span: int = pad_r * 2 + 1
+	var buf = ClassDB.instantiate("VoxelBuffer")
+	buf.call("create", span, span, span)
+	_voxel_tool.call("copy", origin, buf, 1 << 1)
+	return { "origin": origin, "buffer": buf, "center": world_pos, "radius": radius }
+
+func restore_region_buffer(snap: Dictionary) -> void:
+	if _voxel_tool == null or snap.is_empty():
+		return
+	var buf = snap.get("buffer")
+	if buf == null:
+		return
+	_voxel_tool.call("paste", snap["origin"], buf, 1 << 1)
+	if _baked_loader != null:
+		_baked_loader.mark_dirty_region(snap["center"], float(snap["radius"]))

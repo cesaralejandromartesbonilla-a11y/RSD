@@ -41,6 +41,11 @@ var _sculpt_deltas: Dictionary = {}
 var _manual_veins: Array[Dictionary] = []
 var _road_curves: Array[Curve3D] = []
 var _terrain_material: ShaderMaterial = null
+
+func get_terrain_material() -> ShaderMaterial:
+	if _terrain_material == null:
+		_terrain_material = ChunkMeshScript.create_terrain_material()
+	return _terrain_material
 var _collision_enabled: bool = true
 
 func _init() -> void:

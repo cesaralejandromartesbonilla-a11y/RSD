@@ -17,22 +17,27 @@ const ROAD_Y := 0.19          ## altura de la superficie del asfalto en el modo 
 
 ## Claves de cfg que se copian al estado (cualquiera que no pases usa su valor por defecto).
 const CFG_INTS := ["tier_substeps"]
-const CFG_FLOATS := ["tier_cap_small_deg", "cap_radius_lo", "cap_radius_hi", "plan_min_radius", "plan_step", "ds", "road_half_width", "design_speed_kmh", "friction_mu", "bank_factor",
+const CFG_FLOATS := ["grade_limit", "tier_cap_small_deg", "cap_radius_lo", "cap_radius_hi", "plan_min_radius", "plan_step", "ds", "road_half_width", "shoulder_width", "design_speed_kmh", "friction_mu", "bank_factor",
 	"bank_max_deg", "roll_rate_deg_s", "max_grade", "smooth_curv_m", "smooth_bank_m",
 	"banked_radius_m", "banked_total_width", "banked_blend_m", "friction_design",
 	"tier_max_bank_deg", "outer_margin", "inner_min_radius", "rail_radius_threshold"]
-const CFG_BOOLS := ["use_fillet_plan", "banked_enabled", "accordion_enabled", "collapse_saturated"]
+const CFG_BOOLS := ["enforce_grade", "use_fillet_plan", "banked_enabled", "accordion_enabled", "collapse_saturated"]
 
 class V3State extends RefCounted:
 	var closed := false
 	var ds := 2.0
 	var road_half_width := 4.0
+	var shoulder_width := 1.0
 	var design_speed_kmh := 130.0
 	var friction_mu := 1.25
 	var bank_factor := 0.60
 	var bank_max_deg := 10.0
 	var roll_rate_deg_s := 8.0
 	var max_grade := 0.18
+	## Pendiente que se IMPONE al perfil vertical (no solo se valida). Sin esto, nodos con mucha
+	## diferencia de altura y poca distancia daban carreteras y puentes 100 % verticales.
+	var enforce_grade := true
+	var grade_limit := 0.14
 	var smooth_curv_m := 24.0
 	var smooth_bank_m := 36.0
 	var banked_enabled := false
@@ -113,6 +118,7 @@ static func build_v3_road_node(waypoints: Array[Vector3], closed: bool = false, 
 		_build_plan_table(st, waypoints)
 	_resample(st)
 	_compute_heights(st, waypoints)
+	_limit_grade(st)
 	_compute_curvature_and_bank(st)
 	_compute_tiers(st)
 	_compute_frames(st)
@@ -125,12 +131,13 @@ static func build_v3_road_node(waypoints: Array[Vector3], closed: bool = false, 
 	if cfg.get("build_rails", true):
 		_build_rails(st, container)
 
+	# Curva COMPLETA: una muestra cada ~ds (2 m). Antes se decimaba a ~48 puntos para
+	# cualquier longitud y puentes/tuneles/rampas heredaban un poligono grosero.
 	var curve := Curve3D.new()
-	var step := maxi(1, st.smp_s.size() / 48)
-	for k in range(0, st.smp_s.size(), step):
+	for k in range(st.smp_s.size()):
 		curve.add_point(_pos(st, k))
-	if not closed and st.smp_s.size() > 1:
-		curve.add_point(_pos(st, st.smp_s.size() - 1))
+	if closed and st.smp_s.size() > 1:
+		curve.add_point(_pos(st, 0))                 # cierra el lazo
 
 	return {
 		"node": container,
@@ -269,6 +276,36 @@ static func _idx(st: V3State, k: int) -> int:
 static func _pos(st: V3State, k: int) -> Vector3:
 	return Vector3(st.smp_p[k].x, st.smp_y[k] + SAFETY_Y, st.smp_p[k].y)
 
+## Impone |dy/ds| <= grade_limit al perfil vertical con la mejor aproximacion posible
+## a las alturas de los nodos (norma del maximo): se calculan las dos envolventes
+## Lipschitz, A = min_j(y_j + g*d) y B = max_j(y_j - g*d), y se toma su media. Si el perfil
+## ya cumple, A = B = y y no cambia nada. Si no, el cambio de altura se REPARTE en una rampa
+## centrada en el salto (a g = 14 %, 10 m de desnivel ocupan ~71 m a cada lado del nodo).
+static func _limit_grade(st: V3State) -> void:
+	var n := st.smp_s.size()
+	if not st.enforce_grade or n < 3:
+		return
+	var g := maxf(st.grade_limit, 0.01)
+	var lo := st.smp_y.duplicate()
+	var hi := st.smp_y.duplicate()
+	var laps := 2 if st.closed else 1
+	var total := n * laps
+	for j in range(1, total):
+		var k := _idx(st, j)
+		var p := _idx(st, j - 1)
+		var step := g * st.smp_p[p].distance_to(st.smp_p[k])
+		lo[k] = minf(lo[k], lo[p] + step)
+		hi[k] = maxf(hi[k], hi[p] - step)
+	for j in range(total - 2, -1, -1):
+		var k := _idx(st, j)
+		var nx := _idx(st, j + 1)
+		var step := g * st.smp_p[k].distance_to(st.smp_p[nx])
+		lo[k] = minf(lo[k], lo[nx] + step)
+		hi[k] = maxf(hi[k], hi[nx] - step)
+	for k in n:
+		st.smp_y[k] = (lo[k] + hi[k]) * 0.5
+
+
 static func _compute_heights(st: V3State, waypoints: Array[Vector3]) -> void:
 	var xs := st.node_s
 	var ys := PackedFloat64Array()
@@ -357,7 +394,7 @@ static func _has_banked(st: V3State) -> bool:
 ## Primero se comprime el arcen interior; si no basta, todo el conjunto se desplaza hacia
 ## el exterior. Devuelve (arcen interior, arcen exterior, desplazamiento hacia el exterior).
 static func _stack_layout(st: V3State, radius: float, total: float, w: float) -> Vector3:
-	var sw := lerpf(1.2, 0.5, w)
+	var sw := lerpf(st.shoulder_width, minf(st.shoulder_width, 0.5), w)
 	var sw_in := sw
 	var shift := 0.0
 	if st.accordion_enabled:
@@ -502,7 +539,7 @@ static func _outer_point(st: V3State, k: int, sd: float) -> Vector3:
 	return Vector3(st.smp_p[k].x, st.smp_y[k], st.smp_p[k].y) + st.smp_r[k] * q.x + st.smp_u[k] * (q.y + ROAD_Y)
 
 ## Anade el MeshInstance3D y una colision UNICA de triangulos con la misma malla.
-static func _add_mesh_and_body(parent: Node3D, mesh: ArrayMesh, material: Material) -> void:
+static func _add_mesh_and_body(parent: Node3D, mesh: ArrayMesh, material: Material, cfg: Dictionary = {}) -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "RoadMeshInstance"
 	mi.mesh = mesh
@@ -512,8 +549,8 @@ static func _add_mesh_and_body(parent: Node3D, mesh: ArrayMesh, material: Materi
 	var body := StaticBody3D.new()
 	body.name = "RoadStaticBody"
 	body.add_to_group("road")
-	body.set_meta("surface_type", "asphalt")
-	body.set_meta("friction", 1.05)
+	body.set_meta("surface_type", str(cfg.get("surface_type", "asphalt")))
+	body.set_meta("friction", float(cfg.get("friction", 1.05)))
 	var cs := CollisionShape3D.new()
 	var sh := ConcavePolygonShape3D.new()
 	sh.set_faces(mesh.get_faces())
@@ -526,7 +563,7 @@ static func _add_mesh_and_body(parent: Node3D, mesh: ArrayMesh, material: Materi
 static func _build_road_mesh(st: V3State, parent: Node3D, cfg: Dictionary = {}) -> void:
 	# Modo escalones: el perfil sale de _profile() (peralte por velocidad + acordeon)
 	if st.use_tiers:
-		_build_tier_mesh(st, parent)
+		_build_tier_mesh(st, parent, cfg)
 		return
 
 	var n := st.smp_s.size()
@@ -567,12 +604,12 @@ static func _build_road_mesh(st: V3State, parent: Node3D, cfg: Dictionary = {}) 
 
 	surf.generate_normals()
 	surf.generate_tangents()
-	_add_mesh_and_body(parent, surf.commit(), RoadMeshBuilderScript.get_default_road_material())
+	_add_mesh_and_body(parent, surf.commit(), RoadMeshBuilderScript.get_material_for_config(cfg), cfg)
 
 
 ## Colores por tira: 0 arcen | 1 bordillo | 2..nb+1 calzada | nb+2 bordillo | nb+3 arcen
 ## (nb = escalones x sub-escalones). Mas oscuro = mas inclinado / mas rapido.
-static func _strip_color(s: int, nb: int, sub: int, flags: int, sat_mask: int, left_inner: bool) -> Color:
+static func _strip_color(s: int, nb: int, sub: int, flags: int, sat_mask: int, left_inner: bool, is_dirt: bool = false) -> Color:
 	if s >= 2 and s <= nb + 1:
 		var j := s - 2
 		var ti_sub := j if left_inner else nb - 1 - j      # 0 = interior (lento)
@@ -581,14 +618,18 @@ static func _strip_color(s: int, nb: int, sub: int, flags: int, sat_mask: int, l
 			return Color(0.65, 0.30, 0.80)                 # morado: esa velocidad no se sostiene aqui
 		if flags & 1: return Color(0.90, 0.15, 0.15)
 		if flags & 2: return Color(0.95, 0.55, 0.10)
-		return Color(0.46, 0.46, 0.49).lerp(Color(0.18, 0.18, 0.21), float(ti_sub) / maxf(float(nb - 1), 1.0))
+		var t_sub := float(ti_sub) / maxf(float(nb - 1), 1.0)
+		if is_dirt:
+			return Color(0.50, 0.37, 0.24).lerp(Color(0.36, 0.26, 0.17), t_sub)
+		return Color(0.46, 0.46, 0.49).lerp(Color(0.18, 0.18, 0.21), t_sub)
 	if s == 1 or s == nb + 2:
-		return Color(0.88, 0.88, 0.90)
+		return Color(0.38, 0.28, 0.19) if is_dirt else Color(0.88, 0.88, 0.90)
 	return Color(0.35, 0.32, 0.28)
 
 
 ## Malla del modo escalones: nb + 4 tiras por fila, mismo marco (r, u) en todas las filas.
-static func _build_tier_mesh(st: V3State, parent: Node3D) -> void:
+static func _build_tier_mesh(st: V3State, parent: Node3D, cfg: Dictionary = {}) -> void:
+	var is_dirt: bool = str(cfg.get("surface_type", "asphalt")) == "dirt"
 	var n := st.smp_s.size()
 	var sub := maxi(1, st.tier_substeps)
 	var nb := st.tier_v.size() * sub
@@ -606,7 +647,7 @@ static func _build_tier_mesh(st: V3State, parent: Node3D) -> void:
 			var d := prof[s + 1] - prof[s]
 			var n2 := Vector2(-d.y, d.x).normalized()
 			var nrm := st.smp_r[k] * n2.x + st.smp_u[k] * n2.y
-			var col := _strip_color(s, nb, sub, st.smp_flags[k], st.smp_sat[k], left_inner)
+			var col := _strip_color(s, nb, sub, st.smp_flags[k], st.smp_sat[k], left_inner, is_dirt)
 			for side in 2:
 				var q := prof[s + side]
 				verts.append(c + st.smp_r[k] * q.x + st.smp_u[k] * (q.y + ROAD_Y))
@@ -633,7 +674,7 @@ static func _build_tier_mesh(st: V3State, parent: Node3D) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.9
-	_add_mesh_and_body(parent, mesh, mat)
+	_add_mesh_and_body(parent, mesh, mat, cfg)
 
 
 static func _build_rails(st: V3State, parent: Node3D) -> void:

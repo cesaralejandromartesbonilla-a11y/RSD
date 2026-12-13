@@ -19,8 +19,14 @@ const MapEditorCameraScript = preload("res://map_editor/map_editor_camera.gd")
 const VoxelTerrainManagerScript = preload("res://map_editor/voxel_terrain_manager.gd")
 const StructureBuilderScript = preload("res://map_editor/structure_builder_tool.gd")
 const MapDialogScript = preload("res://map_editor/map_dialog.gd")
+const TerrainUndoRedoScript = preload("res://map_editor/terrain_undo_redo.gd")
+const BiomeSplatMapScript = preload("res://map_editor/biome_splat_map.gd")
+const SurfaceMaterialDetectorScript = preload("res://driving/surface_material_detector.gd")
+const RoadNodeEditorScript = preload("res://map_editor/road_node_editor.gd")
+const RaceGateBuilderScript = preload("res://map_editor/race_gate_builder.gd")
+const RaceTimerHudScript = preload("res://driving/race_timer_hud.gd")
 
-enum TerrainTool { SCULPT = 0, ROAD = 1, MINERALS = 2, GENERATE = 3 }
+enum TerrainTool { SCULPT = 0, ROAD = 1, MINERALS = 2, GENERATE = 3, BIOME = 4 }
 const ORE_DISPLAY_NAMES := { &"iron_ore": "Hierro", &"copper_ore": "Cobre", &"coal": "Carbón" }
 
 @export var is_active: bool = false
@@ -33,6 +39,17 @@ var _voxel_manager = null
 var _road_network = null
 var _structure_tool = null
 var _map_dialog = null
+var _undo_redo = TerrainUndoRedoScript.new()
+var _active_sculpt_dabs: Array[Dictionary] = []
+var _biome_splat = BiomeSplatMapScript.new()
+var _active_biome_dabs: Array[Dictionary] = []
+var _selected_biome_idx: int = 0
+var _smooth_strength: float = 0.35
+var tactile_delay_enabled: bool = true
+var _tactile_queue: Array[Dictionary] = []
+var _tactile_last_ready_ms: int = 0
+const TACTILE_BASE_DELAY_MS: int = 420
+const TACTILE_STEP_DELAY_MS: int = 95
 var _previews = null
 var _cam_ctrl = null
 var _reference_grid: Node3D = null
@@ -59,6 +76,14 @@ var _radius_start_val: float = 8.0
 var _last_hover_valid: bool = false
 var _last_hover_pos: Vector3 = Vector3.ZERO
 var _last_hover_collider: Object = null
+var _hovered_road_node: Dictionary = {}
+var _dragging_road_node: Dictionary = {}
+var _drag_road_before_snap: Dictionary = {}
+var _drag_road_moved: bool = false
+var _last_road_drag_msec: int = 0
+var _road_editor = RoadNodeEditorScript.new()
+var _drag_road_base_positions: Dictionary = {}
+var _drag_road_start_world: Vector3 = Vector3.ZERO
 
 func _ready() -> void:
 	if _cam_ctrl == null: _cam_ctrl = MapEditorCameraScript.new()
@@ -114,16 +139,62 @@ func _setup_hud() -> void:
 	_hud.road_clear_requested.connect(_clear_all_roads)
 	_hud.road_v3_toggled.connect(func():
 		if _road_network:
-			_road_network.use_v3_road = not _road_network.use_v3_road
+			_road_network.set_use_v3_road(not _road_network.use_v3_road)
 			_hud.set_road_v3_state(_road_network.use_v3_road)
-			_rebuild_roads_and_embankments()
+			if _road_network.current_waypoints.size() >= 2:
+				_rebuild_roads_and_embankments()
 	)
 	_hud.road_v3_cfg_changed.connect(func(key: String, val: Variant):
 		if _road_network:
 			_road_network.v3_cfg[key] = val
+			if key == "shoulder_width":
+				_road_network.current_shoulder_width = float(val)
 			_rebuild_roads_and_embankments()
 	)
+	_hud.road_preset_selected.connect(func(preset_idx: int):
+		if _road_network:
+			_road_network.set_active_preset(preset_idx)
+			_hud.set_road_preset_state(_road_network.active_preset)
+			_hud.set_road_cfg_value("shoulder_width", _road_network.current_shoulder_width)
+			if _road_network.current_waypoints.size() >= 2:
+				_rebuild_roads_and_embankments()
+	)
+	_hud.road_ramp_mode_cycled.connect(func():
+		if _road_network:
+			_road_network.set_active_ramp_mode((_road_network.active_ramp_mode + 1) % 3)
+			_hud.set_road_ramp_mode_state(_road_network.active_ramp_mode)
+			if _road_network.current_waypoints.size() >= 2:
+				_rebuild_roads_and_embankments()
+	)
+	_hud.road_gates_toggled.connect(func():
+		if _road_network:
+			_road_network.set_auto_race_gates(not _road_network.auto_race_gates)
+			_hud.set_road_gates_state(_road_network.auto_race_gates)
+			if _road_network.current_waypoints.size() >= 2:
+				_rebuild_roads_and_embankments()
+	)
 	_hud.clear_terrain_requested.connect(_clear_all_world)
+	_hud.biome_type_selected.connect(func(b_idx: int): _selected_biome_idx = b_idx; _sync_preview())
+	_hud.smooth_strength_changed.connect(func(val: float): _smooth_strength = clampf(val, 0.10, 1.0))
+	_hud.tactile_delay_toggled.connect(func(): set_tactile_delay_enabled(not tactile_delay_enabled))
+	_hud.road_edit_mode_toggled.connect(func():
+		_road_editor.edit_mode_active = not _road_editor.edit_mode_active
+		if not _road_editor.edit_mode_active:
+			_road_editor.clear_selection()
+		_sync_road_edit_hud()
+		_refresh_hover_preview()
+	)
+	_hud.road_edit_snap_toggled.connect(func(): _road_editor.grid_snap_enabled = not _road_editor.grid_snap_enabled; _sync_road_edit_hud())
+	_hud.road_edit_copy_requested.connect(func(): _road_editor_copy())
+	_hud.road_edit_paste_requested.connect(func(): _road_editor_paste())
+	_bind_biome_splat()
+
+func _bind_biome_splat() -> void:
+	SurfaceMaterialDetectorScript.set_biome_splat_map(_biome_splat)
+	if _voxel_manager:
+		_biome_splat.apply_to_material(_voxel_manager.get_material())
+	if _chunk_manager:
+		_biome_splat.apply_to_material(_chunk_manager.get_terrain_material())
 
 func _setup_reference_grid() -> void:
 	if _reference_grid != null: return
@@ -164,6 +235,7 @@ func toggle_shortcuts_panel() -> void:
 		_hud.toggle_shortcuts_panel()
 
 func deactivate() -> void:
+	flush_tactile_queue()
 	is_active = false; _is_sculpt_dragging = false; _is_resizing_radius = false; visible = false; process_mode = Node.PROCESS_MODE_DISABLED
 	if _hud: _hud.visible = false
 	if _reference_grid: _reference_grid.visible = false
@@ -173,6 +245,7 @@ func deactivate() -> void:
 func set_structure_mode_enabled(enabled: bool) -> void:
 	is_structure_mode = enabled
 	_is_sculpt_dragging = false
+	_is_resizing_radius = false
 	_sync_preview()
 
 func bake_voxel_for_drive(center: Vector3 = Vector3.ZERO) -> void:
@@ -219,6 +292,8 @@ func _on_tool_selected(tool_idx: int) -> void:
 		_hud.set_info_text("Herramienta: %s — %s" % [HudTerrainBuildScript.TOOLS[tool_idx]["name"], HudTerrainBuildScript.TOOLS[tool_idx]["desc"]])
 
 func _on_generate_requested() -> void:
+	_undo_redo.clear(); _active_biome_dabs.clear()
+	_biome_splat.clear()
 	if use_voxel_terrain and _voxel_manager != null:
 		_voxel_manager.generate_world(randi() % 99999, 16.0)
 		_emit_world_changed()
@@ -237,6 +312,9 @@ func _on_generate_requested() -> void:
 		])
 
 func _clear_all_world() -> void:
+	_clear_tactile_queue()
+	_undo_redo.clear(); _active_sculpt_dabs.clear(); _active_biome_dabs.clear()
+	_biome_splat.clear()
 	if _chunk_manager: _chunk_manager.clear_all_chunks()
 	if _voxel_manager: _voxel_manager.clear_world()
 	if _road_network: _road_network.clear_all()
@@ -244,8 +322,33 @@ func _clear_all_world() -> void:
 	_emit_world_changed(); _refresh_hover_preview()
 	if _hud: _hud.set_info_text("🧹 Terreno y carreteras limpiados")
 
+func undo() -> bool:
+	var lbl: String = _undo_redo.undo()
+	if lbl != "":
+		_emit_world_changed(); _refresh_hover_preview()
+		return true
+	return false
+
+func redo() -> bool:
+	var lbl: String = _undo_redo.redo()
+	if lbl != "":
+		_emit_world_changed(); _refresh_hover_preview()
+		return true
+	return false
+
+func get_undo_redo():
+	return _undo_redo
+
 func _finish_road_segment() -> void:
-	if _road_network and _road_network.finish_current_road():
+	if _road_network == null: return
+	var before: Dictionary = _road_network.capture_snapshot()
+	if _road_network.finish_current_road():
+		var after: Dictionary = _road_network.capture_snapshot()
+		_undo_redo.push_action("Finalizar vía", func():
+			_road_network.restore_snapshot(before); _rebuild_roads_and_embankments()
+		, func():
+			_road_network.restore_snapshot(after); _rebuild_roads_and_embankments()
+		)
 		_rebuild_roads_and_embankments(); _refresh_hover_preview()
 		if _hud: _hud.set_info_text("✅ Tramo consolidado. Haz clic para trazar una nueva vía o intersección.")
 
@@ -265,6 +368,8 @@ func _sync_preview() -> void:
 			_hud.set_voxel_brush_state(use_voxel_terrain, _voxel_brush_mode)
 		if _hud.has_method("set_structure_hud_state"):
 			_hud.set_structure_hud_state(is_structure_mode, _structure_preset, _structure_yaw, _structure_demolish, _structure_snap)
+		if _hud.has_method("set_biome_state"):
+			_hud.set_biome_state(_selected_biome_idx)
 	_refresh_hover_preview()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -272,11 +377,22 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _map_dialog and _map_dialog.visible: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var ke := event as InputEventKey
+		if ke.ctrl_pressed and ke.keycode == KEY_Z:
+			if ke.shift_pressed: redo()
+			else: undo()
+			get_viewport().set_input_as_handled(); return
+		elif ke.ctrl_pressed and ke.keycode == KEY_Y:
+			redo()
+			get_viewport().set_input_as_handled(); return
 		if ke.keycode == KEY_G:
 			set_structure_mode_enabled(not is_structure_mode)
 			get_viewport().set_input_as_handled(); return
 		if is_structure_mode:
-			if ke.keycode >= KEY_1 and ke.keycode <= KEY_7:
+			if ke.keycode == KEY_TAB:
+				if _hud and _hud.has_method("toggle_structure_catalog"):
+					_hud.toggle_structure_catalog()
+				get_viewport().set_input_as_handled(); return
+			elif ke.keycode >= KEY_1 and ke.keycode <= KEY_9:
 				_structure_preset = ke.keycode - KEY_1; _structure_demolish = false; _sync_preview()
 				get_viewport().set_input_as_handled(); return
 			elif ke.keycode == KEY_R:
@@ -288,16 +404,31 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif ke.keycode == KEY_BACKSPACE or (ke.keycode == KEY_Z and ke.ctrl_pressed):
 				if _structure_tool: _structure_tool.undo_last(); _emit_world_changed()
 				get_viewport().set_input_as_handled(); return
-		if ke.keycode >= KEY_1 and ke.keycode <= KEY_4:
+			elif ke.keycode == KEY_L:
+				if _structure_tool:
+					var msg: String = _structure_tool.link_gate_node(_last_hover_collider)
+					if msg != "":
+						print("[RaceGateLink] %s" % msg)
+						_emit_world_changed()
+				get_viewport().set_input_as_handled(); return
+		if ke.keycode >= KEY_1 and ke.keycode <= KEY_5:
 			if _hud: _hud.select_tool(ke.keycode - KEY_1)
 			get_viewport().set_input_as_handled(); return
 		elif ke.keycode == KEY_TAB:
 			if current_tool == TerrainTool.MINERALS: _selected_ore_idx = (_selected_ore_idx + 1) % MineralVeinScript.ORE_TYPES.size()
+			elif current_tool == TerrainTool.BIOME: _selected_biome_idx = (_selected_biome_idx + 1) % BiomeSplatMapScript.BIOME_LABELS.size()
+			elif current_tool == TerrainTool.ROAD and _road_network:
+				_road_network.set_active_preset((_road_network.active_preset + 1) % 3)
+				if _hud and _hud.has_method("set_road_preset_state"):
+					_hud.set_road_preset_state(_road_network.active_preset)
+					_hud.set_road_cfg_value("shoulder_width", _road_network.current_shoulder_width)
+				if _road_network.current_waypoints.size() >= 2:
+					_rebuild_roads_and_embankments()
 			elif current_tool == TerrainTool.SCULPT:
 				if use_voxel_terrain: _voxel_brush_mode = (_voxel_brush_mode + 1) % 4
 				else: _sculpt_lowering = not _sculpt_lowering
 			_sync_preview(); get_viewport().set_input_as_handled(); return
-		elif ke.keycode == KEY_R and current_tool == TerrainTool.SCULPT and not is_structure_mode:
+		elif ke.keycode == KEY_R and (current_tool == TerrainTool.SCULPT or current_tool == TerrainTool.BIOME) and not is_structure_mode:
 			_is_resizing_radius = true
 			_is_sculpt_dragging = false
 			_radius_pivot_screen = get_viewport().get_mouse_position() if get_viewport() else Vector2.ZERO
@@ -310,6 +441,26 @@ func _unhandled_input(event: InputEvent) -> void:
 			_brush_radius = clampf(_brush_radius + 2.0, 2.0, 24.0); _sync_preview(); get_viewport().set_input_as_handled(); return
 		elif (ke.keycode == KEY_BACKSPACE or (ke.keycode == KEY_Z and ke.ctrl_pressed)) and current_tool == TerrainTool.ROAD:
 			_undo_road_node(); get_viewport().set_input_as_handled(); return
+		elif current_tool == TerrainTool.ROAD and _road_editor.edit_mode_active and not is_structure_mode:
+			if ke.ctrl_pressed and ke.keycode == KEY_A:
+				_road_editor.select_all_nodes(_road_network); _refresh_hover_preview(); get_viewport().set_input_as_handled(); return
+			elif ke.ctrl_pressed and ke.keycode == KEY_C:
+				_road_editor_copy(); get_viewport().set_input_as_handled(); return
+			elif ke.ctrl_pressed and ke.keycode == KEY_V:
+				_road_editor_paste(); get_viewport().set_input_as_handled(); return
+			elif ke.keycode == KEY_ESCAPE:
+				_road_editor.clear_selection(); _refresh_hover_preview(); get_viewport().set_input_as_handled(); return
+			elif ke.keycode == KEY_S:
+				_road_editor.grid_snap_enabled = not _road_editor.grid_snap_enabled; _sync_road_edit_hud(); get_viewport().set_input_as_handled(); return
+			elif (ke.keycode == KEY_X or ke.keycode == KEY_DELETE) and not _road_editor.selected_nodes.is_empty():
+				_road_editor_delete(ke.shift_pressed); get_viewport().set_input_as_handled(); return
+			elif (ke.keycode == KEY_E or ke.keycode == KEY_Q) and not _road_editor.selected_nodes.is_empty():
+				_road_editor_elevate(1.0 if ke.keycode == KEY_E else -1.0); get_viewport().set_input_as_handled(); return
+		elif (ke.keycode == KEY_X or ke.keycode == KEY_DELETE) and current_tool == TerrainTool.ROAD and not _road_editor.edit_mode_active and _hovered_road_node.get("found", false):
+			_delete_hovered_road_node(ke.shift_pressed); get_viewport().set_input_as_handled(); return
+		elif (ke.keycode == KEY_E or ke.keycode == KEY_Q) and current_tool == TerrainTool.ROAD and not _road_editor.edit_mode_active and _hovered_road_node.get("found", false):
+			_elevate_hovered_road_node(1.0 if ke.keycode == KEY_E else -1.0)
+			get_viewport().set_input_as_handled(); return
 		elif (ke.keycode == KEY_ENTER or ke.keycode == KEY_KP_ENTER) and current_tool == TerrainTool.ROAD:
 			_finish_road_segment(); get_viewport().set_input_as_handled(); return
 	elif event is InputEventKey and not event.pressed and (event as InputEventKey).keycode == KEY_R:
@@ -325,70 +476,211 @@ func _unhandled_input(event: InputEvent) -> void:
 		_sync_preview()
 		get_viewport().set_input_as_handled(); return
 
+	if current_tool == TerrainTool.ROAD and not is_structure_mode and event is InputEventMouseButton:
+		var wmb := event as InputEventMouseButton
+		if wmb.pressed and wmb.shift_pressed and (wmb.button_index == MOUSE_BUTTON_WHEEL_UP or wmb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			if _road_editor.edit_mode_active and not _road_editor.selected_nodes.is_empty():
+				_road_editor_elevate(1.0 if wmb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0)
+				get_viewport().set_input_as_handled(); return
+			elif _hovered_road_node.get("found", false):
+				_elevate_hovered_road_node(1.0 if wmb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0)
+				get_viewport().set_input_as_handled(); return
+
 	if _cam_ctrl and _cam_ctrl.handle_mouse_input(event, get_viewport()): return
 	if event is InputEventMouseMotion:
 		_update_raycast_hover((event as InputEventMouseMotion).position)
-		if _is_sculpt_dragging and current_tool == TerrainTool.SCULPT and _last_hover_valid:
+		if _road_editor.is_box_selecting:
+			_road_editor.box_end_screen = (event as InputEventMouseMotion).position
+			if _hud and _hud.has_method("set_road_box_select"):
+				var r := Rect2(_road_editor.box_start_screen, _road_editor.box_end_screen - _road_editor.box_start_screen).abs()
+				_hud.set_road_box_select(true, r)
+			get_viewport().set_input_as_handled()
+			return
+		if _dragging_road_node.get("found", false) and current_tool == TerrainTool.ROAD and _last_hover_valid:
+			if _road_editor.edit_mode_active and not _road_editor.selected_nodes.is_empty():
+				_road_editor.move_selected_by(_road_network, _last_hover_pos - _drag_road_start_world, _drag_road_base_positions)
+			else:
+				_road_network.move_node(_dragging_road_node["road_idx"], _dragging_road_node["node_idx"], _last_hover_pos)
+			_dragging_road_node["pos"] = _last_hover_pos
+			_hovered_road_node = _dragging_road_node
+			_drag_road_moved = true
+			_refresh_hover_preview()
+		elif current_tool == TerrainTool.ROAD and not is_structure_mode and _last_hover_valid and _road_network:
+			_hovered_road_node = _road_network.find_nearest_node(_last_hover_pos, 5.5)
+			_refresh_hover_preview()
+		if _is_sculpt_dragging and (current_tool == TerrainTool.SCULPT or current_tool == TerrainTool.BIOME) and _last_hover_valid:
 			var now_ms := Time.get_ticks_msec()
 			if _last_sculpt_pos == Vector3.INF or _last_hover_pos.distance_to(_last_sculpt_pos) >= 1.2 or (now_ms - _last_sculpt_msec) >= 120:
 				_last_sculpt_pos = _last_hover_pos
 				_last_sculpt_msec = now_ms
-				_apply_sculpt_at(_last_hover_pos, Input.is_key_pressed(KEY_SHIFT) != _sculpt_lowering)
+				if current_tool == TerrainTool.BIOME:
+					_paint_biome_at(_last_hover_pos)
+				else:
+					_apply_sculpt_at(_last_hover_pos, Input.is_key_pressed(KEY_SHIFT) != _sculpt_lowering)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				_update_raycast_hover(mb.position)
 				if _last_hover_valid:
+					if current_tool == TerrainTool.ROAD and not is_structure_mode and _road_network:
+						var ginfo: Dictionary = RaceGateBuilderScript.extract_gate_info(_last_hover_collider)
+						if ginfo.get("found", false) and _hud and _hud.has_method("show_gate_telemetry"):
+							var recs: Array = RaceTimerHudScript.get_saved_records_for_track(str(ginfo.get("track_id", "")))
+							_hud.show_gate_telemetry(ginfo, recs)
+							get_viewport().set_input_as_handled()
+							return
+						var near: Dictionary = _road_network.find_nearest_node(_last_hover_pos, 5.5)
+						if _road_editor.edit_mode_active:
+							if near.get("found", false):
+								var r_i := int(near["road_idx"]); var n_i := int(near["node_idx"])
+								if mb.shift_pressed:
+									_road_editor.toggle_selection(r_i, n_i)
+								elif not _road_editor.is_selected(r_i, n_i):
+									_road_editor.select_single(r_i, n_i)
+								_dragging_road_node = near
+								_hovered_road_node = near
+								_drag_road_start_world = _last_hover_pos
+								_drag_road_base_positions = _road_editor.capture_selected_positions(_road_network)
+								_drag_road_before_snap = _road_network.capture_snapshot()
+								_drag_road_moved = false
+								_refresh_hover_preview()
+							else:
+								_road_editor.is_box_selecting = true
+								_road_editor.box_start_screen = mb.position
+								_road_editor.box_end_screen = mb.position
+							get_viewport().set_input_as_handled()
+							return
+						var is_loop_close: bool = near.get("found", false) and int(near.get("road_idx", -2)) == -1 and int(near.get("node_idx", -1)) == 0 and _road_network.current_waypoints.size() >= 3 and not _road_network.current_closed
+						if near.get("found", false) and not is_loop_close:
+							_dragging_road_node = near
+							_hovered_road_node = near
+							_drag_road_before_snap = _road_network.capture_snapshot()
+							_drag_road_moved = false
+							_last_road_drag_msec = Time.get_ticks_msec()
+							_refresh_hover_preview()
+							get_viewport().set_input_as_handled()
+							return
+					if (current_tool == TerrainTool.SCULPT or current_tool == TerrainTool.BIOME) and not is_structure_mode:
+						_is_sculpt_dragging = true
+						_active_sculpt_dabs.clear()
+						_active_biome_dabs.clear()
 					_handle_left_click(_last_hover_pos)
-					if current_tool == TerrainTool.SCULPT: _is_sculpt_dragging = true
 					get_viewport().set_input_as_handled()
 			else:
+				if _road_editor.is_box_selecting:
+					_road_editor.is_box_selecting = false
+					if _hud and _hud.has_method("set_road_box_select"):
+						_hud.set_road_box_select(false)
+					var r := Rect2(_road_editor.box_start_screen, _road_editor.box_end_screen - _road_editor.box_start_screen).abs()
+					if r.size.x > 6.0 and r.size.y > 6.0:
+						var cam: Camera3D = _cam_ctrl.camera if _cam_ctrl else null
+						_road_editor.select_in_screen_rect(cam, _road_network, r, mb.shift_pressed)
+					elif not mb.shift_pressed:
+						_road_editor.clear_selection()
+					_refresh_hover_preview()
 				_is_sculpt_dragging = false
+				if _tactile_queue.is_empty():
+					_commit_voxel_sculpt_stroke()
+					_commit_biome_stroke()
+				_commit_road_node_drag()
 
 func _handle_left_click(hit_pos: Vector3) -> void:
 	if is_structure_mode and _structure_tool:
+		var before_st: Array[Dictionary] = _structure_tool.serialize()
+		var did_change := false
 		if _structure_demolish:
-			if _structure_tool.remove_structure_node(_last_hover_collider):
-				_emit_world_changed()
-				if _hud: _hud.set_info_text("🗑️ Estructura eliminada")
+			did_change = _structure_tool.remove_structure_node(_last_hover_collider)
 		else:
-			_structure_tool.place_structure(_world_root, hit_pos, _structure_preset, _structure_yaw, _structure_snap)
+			did_change = _structure_tool.place_structure(_world_root, hit_pos, _structure_preset, _structure_yaw, _structure_snap) != null
+		if did_change:
+			var after_st: Array[Dictionary] = _structure_tool.serialize()
+			_undo_redo.push_action("Estructura", func():
+				_structure_tool.deserialize(_world_root, before_st)
+			, func():
+				_structure_tool.deserialize(_world_root, after_st)
+			)
 			_emit_world_changed()
-			if _hud: _hud.set_info_text("🏗️ %s colocada (Rot: %.0f°)" % [StructureBuilderScript.PRESETS[_structure_preset]["name"], _structure_yaw])
 		return
 	match current_tool:
 		TerrainTool.SCULPT:
 			_flatten_target_y = hit_pos.y
 			_apply_sculpt_at(hit_pos, Input.is_key_pressed(KEY_SHIFT) != _sculpt_lowering)
+		TerrainTool.BIOME:
+			_paint_biome_at(hit_pos)
 		TerrainTool.ROAD:
+			var before_rd: Dictionary = _road_network.capture_snapshot()
 			var info: Dictionary = _road_network.add_waypoint(hit_pos)
 			if info["added"]:
+				var after_rd: Dictionary = _road_network.capture_snapshot()
+				_undo_redo.push_action("Nodo vial", func():
+					_road_network.restore_snapshot(before_rd); _rebuild_roads_and_embankments()
+				, func():
+					_road_network.restore_snapshot(after_rd); _rebuild_roads_and_embankments()
+				)
 				_rebuild_roads_and_embankments(); _emit_world_changed(); _refresh_hover_preview()
 		TerrainTool.MINERALS:
 			var ore_id := MineralVeinScript.ORE_TYPES[_selected_ore_idx]
-			var placed_vein = null
 			if use_voxel_terrain and _voxel_manager:
-				placed_vein = _voxel_manager.place_mineral_vein(hit_pos, ore_id)
-			elif _chunk_manager:
-				placed_vein = _chunk_manager.place_manual_mineral_vein(hit_pos, ore_id)
-			if placed_vein != null:
+				var before_vn: Array[Dictionary] = _voxel_manager.serialize_veins()
+				if _voxel_manager.place_mineral_vein(hit_pos, ore_id) != null:
+					var after_vn: Array[Dictionary] = _voxel_manager.serialize_veins()
+					_undo_redo.push_action("Veta mineral", func():
+						_voxel_manager.deserialize_veins(before_vn)
+					, func():
+						_voxel_manager.deserialize_veins(after_vn)
+					)
+					_emit_world_changed()
+			elif _chunk_manager and _chunk_manager.place_manual_mineral_vein(hit_pos, ore_id) != null:
 				_emit_world_changed()
-				if _hud: _hud.set_info_text("💎 Veta de %s colocada en (%.1f, %.1f)" % [ORE_DISPLAY_NAMES[ore_id], hit_pos.x, hit_pos.z])
+
+func _commit_voxel_sculpt_stroke() -> void:
+	if _active_sculpt_dabs.is_empty() or _voxel_manager == null:
+		return
+	var dabs := _active_sculpt_dabs.duplicate()
+	_active_sculpt_dabs.clear()
+	_undo_redo.push_action("Escultura Voxel", func():
+		for i in range(dabs.size() - 1, -1, -1):
+			_voxel_manager.restore_region_buffer(dabs[i]["before"])
+	, func():
+		for i in range(dabs.size()):
+			_voxel_manager.restore_region_buffer(dabs[i]["after"])
+	)
 
 func _apply_sculpt_at(hit_pos: Vector3, lower: bool) -> void:
+	var eff_mode := _voxel_brush_mode
+	if Input.is_key_pressed(KEY_SHIFT):
+		if eff_mode == VoxelTerrainManagerScript.BrushMode.ELEVATE: eff_mode = VoxelTerrainManagerScript.BrushMode.DIG
+		elif eff_mode == VoxelTerrainManagerScript.BrushMode.DIG: eff_mode = VoxelTerrainManagerScript.BrushMode.ELEVATE
+	if tactile_delay_enabled:
+		var col := Color(0.95, 0.40, 0.20, 0.42) if (eff_mode == VoxelTerrainManagerScript.BrushMode.DIG or lower) else Color(0.20, 0.90, 0.55, 0.42)
+		_enqueue_tactile_dab({
+			"kind": "sculpt",
+			"pos": hit_pos,
+			"radius": _brush_radius,
+			"eff_mode": eff_mode,
+			"lower": lower,
+			"strength": _smooth_strength if eff_mode == VoxelTerrainManagerScript.BrushMode.SMOOTH else _brush_strength,
+			"flatten_y": _flatten_target_y,
+		}, col)
+		return
+	_apply_sculpt_dab_now(hit_pos, lower, eff_mode, _brush_radius, _smooth_strength if eff_mode == VoxelTerrainManagerScript.BrushMode.SMOOTH else _brush_strength, _flatten_target_y)
+
+func _apply_sculpt_dab_now(hit_pos: Vector3, lower: bool, eff_mode: int, radius: float, eff_strength: float, flatten_y: float) -> void:
 	if use_voxel_terrain and _voxel_manager != null:
-		var eff_mode := _voxel_brush_mode
-		if Input.is_key_pressed(KEY_SHIFT):
-			if eff_mode == VoxelTerrainManagerScript.BrushMode.ELEVATE: eff_mode = VoxelTerrainManagerScript.BrushMode.DIG
-			elif eff_mode == VoxelTerrainManagerScript.BrushMode.DIG: eff_mode = VoxelTerrainManagerScript.BrushMode.ELEVATE
-		_voxel_manager.apply_brush(eff_mode, hit_pos, _brush_radius, _brush_strength, _flatten_target_y)
+		var before_buf: Dictionary = _voxel_manager.capture_region_buffer(hit_pos, radius)
+		_voxel_manager.apply_brush(eff_mode, hit_pos, radius, eff_strength, flatten_y)
+		var after_buf: Dictionary = _voxel_manager.capture_region_buffer(hit_pos, radius)
+		if not before_buf.is_empty() and not after_buf.is_empty():
+			_active_sculpt_dabs.append({ "before": before_buf, "after": after_buf })
+			if not _is_sculpt_dragging and _tactile_queue.is_empty():
+				_commit_voxel_sculpt_stroke()
 		_emit_world_changed(); _refresh_hover_preview()
 		return
 	if not has_generated_terrain():
 		_chunk_manager.height_amplitude = 0.0
 		_chunk_manager.ensure_editable_base(hit_pos, 1)
-	_chunk_manager.apply_sculpt_brush(hit_pos, _brush_radius, _brush_strength * (-1.0 if lower else 1.0))
+	_chunk_manager.apply_sculpt_brush(hit_pos, radius, _brush_strength * (-1.0 if lower else 1.0))
 	_emit_world_changed(); _refresh_hover_preview()
 
 func _update_raycast_hover(screen_pos: Vector2) -> void:
@@ -425,19 +717,246 @@ func _refresh_hover_preview() -> void:
 			var valid: bool = not _chunk_manager.is_on_road_footprint(_last_hover_pos.x, _last_hover_pos.z)
 			_previews.update_mineral_preview(_last_hover_pos, MineralVeinScript.ORE_TYPES[_selected_ore_idx], valid)
 		TerrainTool.ROAD:
-			var st: Dictionary = _previews.update_road_preview(_road_network.current_waypoints, _last_hover_pos, true)
+			var all_nd: Array[Dictionary] = _road_network.get_all_node_positions() if _road_network else []
+			var active_nd: Dictionary = _dragging_road_node if _dragging_road_node.get("found", false) else _hovered_road_node
+			var drag_wps: Array[Vector3] = []
+			var drag_closed: bool = false
+			if _dragging_road_node.get("found", false) and _road_network:
+				var dr_idx: int = int(_dragging_road_node.get("road_idx", -2))
+				if dr_idx == -1:
+					drag_wps = _road_network.current_waypoints
+					drag_closed = _road_network.current_closed
+				elif dr_idx >= 0 and dr_idx < _road_network.completed_roads.size():
+					drag_wps = _road_network.completed_roads[dr_idx]["waypoints"]
+					drag_closed = bool(_road_network.completed_roads[dr_idx]["closed"])
+			var st: Dictionary = _previews.update_road_preview(_road_network.current_waypoints, _last_hover_pos, not _road_editor.edit_mode_active, all_nd, active_nd, drag_wps, drag_closed, _road_editor.selected_nodes, _road_editor.edit_mode_active)
 			if _hud and st["preview_len"] > 0.0:
 				var warn := " ⚠️ Suavizado R>=25m" if st["hairpins"] > 0 else ""
 				_hud.set_info_text("🛣️ Vista Previa: %.1fm | R_min: %.1fm%s" % [st["preview_len"], st["min_radius"], warn])
+		TerrainTool.BIOME:
+			var col: Color = BiomeSplatMapScript.BIOME_COLORS[clampi(_selected_biome_idx, 0, BiomeSplatMapScript.BIOME_COLORS.size() - 1)]
+			_previews.update_biome_preview(_last_hover_pos, _brush_radius, col)
 		_:
 			_previews.hide_all()
 
+func _sync_road_edit_hud() -> void:
+	if _hud and _hud.has_method("set_road_edit_state"):
+		_hud.set_road_edit_state(_road_editor.edit_mode_active, _road_editor.grid_snap_enabled)
+
+func _apply_road_edit_with_undo(label: String, action_fn: Callable) -> bool:
+	if _road_network == null:
+		return false
+	var before_snap: Dictionary = _road_network.capture_snapshot()
+	if not bool(action_fn.call()):
+		return false
+	var after_snap: Dictionary = _road_network.capture_snapshot()
+	_undo_redo.push_action(label, func():
+		_road_network.restore_snapshot(before_snap); _rebuild_roads_and_embankments(); _refresh_hover_preview()
+	, func():
+		_road_network.restore_snapshot(after_snap); _rebuild_roads_and_embankments(); _refresh_hover_preview()
+	)
+	_rebuild_roads_and_embankments()
+	_emit_world_changed()
+	_refresh_hover_preview()
+	return true
+
+func _road_editor_copy() -> void:
+	var n: int = _road_editor.copy_selected(_road_network)
+	if _hud and n > 0:
+		_hud.set_info_text("📋 %d RoadNodes copiados — pulsa Ctrl+V para pegar" % n)
+
+func _road_editor_paste() -> void:
+	_apply_road_edit_with_undo("Pegar RoadNodes", func() -> bool:
+		return _road_editor.paste_clipboard(_road_network, _last_hover_pos, _last_hover_valid)
+	)
+
+func _road_editor_delete(whole_roads: bool) -> void:
+	_apply_road_edit_with_undo("Borrar selección vial", func() -> bool:
+		return _road_editor.delete_selected(_road_network, whole_roads)
+	)
+
+func _road_editor_elevate(delta_y: float) -> void:
+	_apply_road_edit_with_undo("Altura grupo RoadNodes", func() -> bool:
+		return _road_editor.elevate_selected(_road_network, delta_y)
+	)
+
+func _commit_road_node_drag() -> void:
+	if not _dragging_road_node.get("found", false):
+		return
+	_dragging_road_node = {}
+	if _drag_road_moved and _road_network:
+		_rebuild_roads_and_embankments()
+		_emit_world_changed()
+		var before_snap: Dictionary = _drag_road_before_snap
+		var after_snap: Dictionary = _road_network.capture_snapshot()
+		_undo_redo.push_action("Mover RoadNode", func():
+			_road_network.restore_snapshot(before_snap); _rebuild_roads_and_embankments()
+		, func():
+			_road_network.restore_snapshot(after_snap); _rebuild_roads_and_embankments()
+		)
+	_drag_road_moved = false
+	_drag_road_before_snap = {}
+
+func _elevate_hovered_road_node(delta_y: float) -> void:
+	if _road_network == null or not _hovered_road_node.get("found", false):
+		return
+	var r_idx: int = int(_hovered_road_node["road_idx"])
+	var n_idx: int = int(_hovered_road_node["node_idx"])
+	var before_snap: Dictionary = _road_network.capture_snapshot()
+	if _road_network.elevate_node(r_idx, n_idx, delta_y):
+		var new_p: Vector3 = _road_network.current_waypoints[n_idx] if r_idx == -1 else _road_network.completed_roads[r_idx]["waypoints"][n_idx]
+		_hovered_road_node["pos"] = new_p
+		var after_snap: Dictionary = _road_network.capture_snapshot()
+		_undo_redo.push_action("Altura RoadNode", func():
+			_road_network.restore_snapshot(before_snap); _rebuild_roads_and_embankments()
+		, func():
+			_road_network.restore_snapshot(after_snap); _rebuild_roads_and_embankments()
+		)
+		_rebuild_roads_and_embankments()
+		_emit_world_changed()
+		_refresh_hover_preview()
+		if _hud:
+			_hud.set_info_text("🌉 Altura RoadNode: Y=%.1fm (Pilares automáticos si Y >= +2.0m sobre suelo)" % new_p.y)
+
+func _delete_hovered_road_node(whole_road: bool = false) -> void:
+	if _road_network == null or not _hovered_road_node.get("found", false):
+		return
+	var before_snap: Dictionary = _road_network.capture_snapshot()
+	var r_idx: int = int(_hovered_road_node["road_idx"])
+	var n_idx: int = int(_hovered_road_node["node_idx"])
+	var changed: bool = _road_network.delete_road(r_idx) if whole_road else _road_network.delete_node(r_idx, n_idx)
+	if changed:
+		_hovered_road_node = {}
+		var after_snap: Dictionary = _road_network.capture_snapshot()
+		_undo_redo.push_action("Borrar vía" if whole_road else "Borrar RoadNode", func():
+			_road_network.restore_snapshot(before_snap); _rebuild_roads_and_embankments()
+		, func():
+			_road_network.restore_snapshot(after_snap); _rebuild_roads_and_embankments()
+		)
+		_rebuild_roads_and_embankments()
+		_emit_world_changed()
+		_refresh_hover_preview()
+
+func set_tactile_delay_enabled(enabled: bool) -> void:
+	tactile_delay_enabled = enabled
+	if not enabled:
+		flush_tactile_queue()
+	if _hud and _hud.has_method("set_tactile_delay_state"):
+		_hud.set_tactile_delay_state(enabled)
+
+func flush_tactile_queue() -> void:
+	while not _tactile_queue.is_empty():
+		var item: Dictionary = _tactile_queue.pop_front()
+		_apply_tactile_item(item)
+	_commit_voxel_sculpt_stroke()
+	_commit_biome_stroke()
+
+func _clear_tactile_queue() -> void:
+	for item in _tactile_queue:
+		var m = item.get("marker")
+		if m != null and is_instance_valid(m):
+			if m.get_parent(): m.get_parent().remove_child(m)
+			m.free()
+	_tactile_queue.clear()
+	_tactile_last_ready_ms = 0
+
+func _enqueue_tactile_dab(item: Dictionary, color: Color) -> void:
+	var now_ms := Time.get_ticks_msec()
+	var ready_ms: int = maxi(now_ms + TACTILE_BASE_DELAY_MS, _tactile_last_ready_ms + TACTILE_STEP_DELAY_MS)
+	_tactile_last_ready_ms = ready_ms
+	item["ready_msec"] = ready_ms
+	if _world_root != null:
+		var mi := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		var r: float = float(item.get("radius", 6.0))
+		cyl.top_radius = r
+		cyl.bottom_radius = r
+		cyl.height = 0.08
+		cyl.radial_segments = 24
+		mi.mesh = cyl
+		mi.position = Vector3(item["pos"]) + Vector3(0.0, 0.14, 0.0)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(color.r, color.g, color.b, 0.40)
+		mat.emission_enabled = true
+		mat.emission = Color(color.r, color.g, color.b)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mi.material_override = mat
+		_world_root.add_child(mi)
+		item["marker"] = mi
+	_tactile_queue.append(item)
+
+func _apply_tactile_item(item: Dictionary) -> void:
+	var m = item.get("marker")
+	if m != null and is_instance_valid(m):
+		if m.get_parent(): m.get_parent().remove_child(m)
+		m.free()
+	if str(item.get("kind", "")) == "biome":
+		_apply_biome_dab_now(Vector3(item["pos"]), float(item["radius"]), int(item["biome_idx"]))
+	else:
+		_apply_sculpt_dab_now(Vector3(item["pos"]), bool(item["lower"]), int(item["eff_mode"]), float(item["radius"]), float(item["strength"]), float(item["flatten_y"]))
+
+func _paint_biome_at(hit_pos: Vector3) -> void:
+	if tactile_delay_enabled:
+		var b_col: Color = BiomeSplatMapScript.BIOME_COLORS[clampi(_selected_biome_idx, 0, BiomeSplatMapScript.BIOME_COLORS.size() - 1)]
+		_enqueue_tactile_dab({
+			"kind": "biome",
+			"pos": hit_pos,
+			"radius": _brush_radius,
+			"biome_idx": _selected_biome_idx,
+		}, b_col)
+		return
+	_apply_biome_dab_now(hit_pos, _brush_radius, _selected_biome_idx)
+
+func _apply_biome_dab_now(hit_pos: Vector3, radius: float, biome_idx: int) -> void:
+	var before_snap: Dictionary = _biome_splat.capture_region(hit_pos, radius)
+	_biome_splat.paint_circle(hit_pos, radius, biome_idx, 0.85)
+	var after_snap: Dictionary = _biome_splat.capture_region(hit_pos, radius)
+	_active_biome_dabs.append({ "before": before_snap, "after": after_snap })
+	if not _is_sculpt_dragging and _tactile_queue.is_empty():
+		_commit_biome_stroke()
+
+func _commit_biome_stroke() -> void:
+	if _active_biome_dabs.is_empty():
+		return
+	var dabs: Array[Dictionary] = _active_biome_dabs.duplicate()
+	_active_biome_dabs.clear()
+	_undo_redo.push_action("Pintar bioma", func():
+		for i in range(dabs.size() - 1, -1, -1):
+			_biome_splat.restore_region(dabs[i]["before"])
+	, func():
+		for i in range(dabs.size()):
+			_biome_splat.restore_region(dabs[i]["after"])
+	)
+
+func _get_terrain_ground_y(wx: float, wz: float) -> float:
+	if use_voxel_terrain and _voxel_manager and _voxel_manager.has_terrain():
+		return _voxel_manager.get_terrain_only_height_at(wx, wz)
+	if has_generated_terrain() and _chunk_manager:
+		return _chunk_manager.get_height_at(wx, wz)
+	return 0.0
+
+func _carve_tunnel_bore(world_pos: Vector3, radius: float) -> void:
+	if use_voxel_terrain and _voxel_manager and _voxel_manager.has_terrain():
+		_voxel_manager.carve_tunnel_bore(world_pos, radius)
+
 func _rebuild_roads_and_embankments() -> void:
 	if _road_network == null or _world_root == null: return
-	var curves: Array[Curve3D] = _road_network.rebuild_network(_world_root)
+	var carve_cb := Callable(self, "_carve_tunnel_bore") if use_voxel_terrain else Callable()
+	var curves: Array[Curve3D] = _road_network.rebuild_network(_world_root, Callable(self, "_get_terrain_ground_y"), carve_cb)
 	if _chunk_manager: _chunk_manager.set_road_curves(curves)
 
 func _process(delta: float) -> void:
+	if not _tactile_queue.is_empty():
+		var now_ms := Time.get_ticks_msec()
+		var did_apply := false
+		while not _tactile_queue.is_empty() and now_ms >= int(_tactile_queue[0]["ready_msec"]):
+			var item: Dictionary = _tactile_queue.pop_front()
+			_apply_tactile_item(item)
+			did_apply = true
+		if did_apply and _tactile_queue.is_empty() and not _is_sculpt_dragging:
+			_commit_voxel_sculpt_stroke()
+			_commit_biome_stroke()
 	if is_active and _cam_ctrl:
 		_cam_ctrl.process_pan(delta)
 		if use_voxel_terrain and _voxel_manager:
@@ -474,6 +993,8 @@ func save_map(path: String) -> bool:
 		data["terrain_engine"] = "chunks"
 	data["format_version"] = 2; data["roads"] = _road_network.serialize_roads() if _road_network else []
 	if _structure_tool: data["structures"] = _structure_tool.serialize()
+	var splat_b64: String = _biome_splat.serialize_base64()
+	if splat_b64 != "": data["biome_splat"] = splat_b64
 	file.store_string(JSON.stringify(data, "\t")); file.close()
 	if _hud: _hud.set_info_text("💾 Mapa guardado: %s" % path)
 	return true
@@ -486,7 +1007,9 @@ func load_map(path: String) -> bool:
 	if file == null: return false
 	var json := JSON.new()
 	if json.parse(file.get_as_text()) == OK and json.data is Dictionary:
+		_undo_redo.clear(); _active_sculpt_dabs.clear(); _active_biome_dabs.clear()
 		var data: Dictionary = json.data
+		_biome_splat.deserialize_base64(str(data.get("biome_splat", "")))
 		if _road_network and data.has("roads"): _road_network.deserialize_roads(data["roads"])
 		if _structure_tool and data.has("structures") and data["structures"] is Array:
 			_structure_tool.deserialize(_world_root, data["structures"])

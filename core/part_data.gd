@@ -282,6 +282,13 @@ static func get_wheel_radius(part_type: int, length_in_voxels: int = 3) -> float
 				33, 316:      return CELL_SIZE * 0.90   # Tamaño 4 (XL) ~0.45m
 				_:            return CELL_SIZE * 0.50
 
+## Compuesto de goma según el tipo de rueda (conectado con SurfaceMaterialDetector.TIRE_SURFACE_MULT)
+static func get_wheel_compound(part_type: int) -> String:
+	match part_type:
+		313, 314, 315, 316: return "slick"
+		134, 49, 135:       return "mud_terrain"
+		_:                  return "street"
+
 ## Nombre legible para telemetría y HUD
 static func get_part_name(part_type: int) -> String:
 	match part_type:

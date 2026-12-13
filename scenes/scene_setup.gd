@@ -11,6 +11,7 @@ const VehicleChecksDialogScript = preload("res://ui/vehicle_checks_dialog.gd")
 const ShortcutsDialogScript = preload("res://ui/shortcuts_dialog.gd")
 const ModeSwitchMenuScript = preload("res://ui/mode_switch_menu.gd")
 const TerrainBuildModeScript = preload("res://map_editor/terrain_build_mode.gd")
+const RaceTimerHudScript = preload("res://driving/race_timer_hud.gd")
 
 # ─── Estados ───────────────────────────────────────────────────────────────────
 enum GameState { BUILD, CATALOG, DRIVE, BLUEPRINT, BUILD_TERRAIN }
@@ -32,6 +33,7 @@ var _vehicle_checks_dialog: Node = null  # VehicleChecksDialog (CanvasLayer)
 var _shortcuts_dialog:  Node    = null   # ShortcutsDialog (CanvasLayer)
 var _mode_switch_menu:  Node    = null   # ModeSwitchMenu (CanvasLayer)
 var _terrain_build_mode: Node3D = null   # TerrainBuildMode (Node3D)
+var _race_timer_hud = null               # RaceTimerHud (CanvasLayer)
 var _world_container:   Node3D  = null   # Contenedor persistente de terreno y carreteras
 var _camera:            Camera3D = null
 
@@ -167,6 +169,10 @@ func _setup_terrain_build_mode() -> void:
 	if _terrain_build_mode.has_signal("world_state_changed"):
 		_terrain_build_mode.world_state_changed.connect(_on_world_state_changed)
 	add_child(_terrain_build_mode)
+	if _race_timer_hud == null:
+		_race_timer_hud = RaceTimerHudScript.new()
+		_race_timer_hud.name = "RaceTimerHud"
+		add_child(_race_timer_hud)
 	if _terrain_build_mode.has_method("set_voxel_mode_enabled"):
 		_terrain_build_mode.call("set_voxel_mode_enabled", true)
 
@@ -492,6 +498,8 @@ func _enter_build_terrain() -> void:
 
 	if _terrain_build_mode and _terrain_build_mode.has_method("activate"):
 		_terrain_build_mode.call("activate")
+	if _race_timer_hud:
+		_race_timer_hud.reset_and_hide()
 	var has_terrain: bool = _terrain_build_mode != null and _terrain_build_mode.has_method("has_generated_terrain") and _terrain_build_mode.call("has_generated_terrain")
 	_set_generated_world_active(true)
 	_set_workshop_floor_enabled(not has_terrain)

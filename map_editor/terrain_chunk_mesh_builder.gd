@@ -46,6 +46,10 @@ static func create_terrain_material() -> ShaderMaterial:
 shader_type spatial;
 render_mode cull_back;
 
+uniform sampler2D u_biome_splat : filter_linear, repeat_disable;
+uniform float u_splat_world_min = -512.0;
+uniform float u_splat_world_size = 1024.0;
+
 varying vec3 v_world_normal;
 varying vec3 v_world_pos;
 
@@ -66,9 +70,25 @@ void fragment() {
     // Patrón sutil de micro-grilla para sensación de velocidad
     float checker = mod(floor(v_world_pos.x * 0.25) + floor(v_world_pos.z * 0.25), 2.0);
     col *= mix(0.95, 1.04, checker);
+    float rough = 0.92;
+
+    vec2 splat_uv = clamp((v_world_pos.xz - vec2(u_splat_world_min)) / u_splat_world_size, vec2(0.0), vec2(1.0));
+    vec4 sp = texture(u_biome_splat, splat_uv);
+    float sp_sum = sp.r + sp.g + sp.b + sp.a;
+    if (sp_sum > 0.01) {
+        vec3 mud_col    = vec3(0.20, 0.13, 0.08) * mix(0.96, 1.03, checker);
+        vec3 p_grass    = vec3(0.20, 0.44, 0.16) * mix(0.95, 1.04, checker);
+        vec3 p_dirt     = vec3(0.48, 0.33, 0.20) * mix(0.95, 1.04, checker);
+        vec3 gravel_col = vec3(0.46, 0.45, 0.43) * mix(0.94, 1.06, checker);
+        vec3 painted_col = (mud_col * sp.r + p_grass * sp.g + p_dirt * sp.b + gravel_col * sp.a) / sp_sum;
+        float w = smoothstep(0.05, 0.45, clamp(sp_sum, 0.0, 1.0));
+        col = mix(col, painted_col, w);
+        float painted_rough = (0.36 * sp.r + 0.82 * sp.g + 0.88 * sp.b + 0.96 * sp.a) / sp_sum;
+        rough = mix(rough, painted_rough, w);
+    }
 
     ALBEDO = col;
-    ROUGHNESS = 0.92;
+    ROUGHNESS = rough;
     METALLIC = 0.0;
 }
 """
