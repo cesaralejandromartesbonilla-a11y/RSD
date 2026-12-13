@@ -279,6 +279,8 @@ func _spawn_primary_vehicle(configs: Array, spawn_pos: Vector3, centroid: Vector
 		wb.mass = 25.0
 		wb.can_sleep = false
 		wb.physics_material_override = pmat.duplicate()
+		var tire_compound: String = PartData.get_wheel_compound(w.part_type)
+		wb.set_meta("tire_compound", tire_compound)
 
 		var col := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
@@ -289,7 +291,7 @@ func _spawn_primary_vehicle(configs: Array, spawn_pos: Vector3, centroid: Vector
 		col.rotation = Vector3(0.0, 0.0, deg_to_rad(90.0))
 		wb.add_child(col)
 
-		_add_wheel_visual(wb, this_wheel_r)
+		_add_wheel_visual(wb, this_wheel_r, tire_compound)
 		vehicle_root.add_child(wb)
 		wheel_bodies.append(wb)
 
@@ -606,6 +608,8 @@ func _spawn_secondary_island(configs: Array, island_idx: int, spawn_pos: Vector3
 		wb.mass = 16.0
 		wb.can_sleep = false
 		wb.physics_material_override = pmat.duplicate()
+		var tire_compound: String = PartData.get_wheel_compound(w.part_type)
+		wb.set_meta("tire_compound", tire_compound)
 
 		var col := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
@@ -616,7 +620,7 @@ func _spawn_secondary_island(configs: Array, island_idx: int, spawn_pos: Vector3
 		col.rotation = Vector3(0.0, 0.0, deg_to_rad(90.0))
 		wb.add_child(col)
 
-		_add_wheel_visual(wb, this_wheel_r)
+		_add_wheel_visual(wb, this_wheel_r, tire_compound)
 		vehicle_root.add_child(wb)
 
 		body.add_collision_exception_with(wb)
@@ -640,10 +644,12 @@ func _spawn_secondary_island(configs: Array, island_idx: int, spawn_pos: Vector3
 		trac_j.node_b = NodePath("../" + wb.name)
 
 # ─── Visuales ─────────────────────────────────────────────────────────────────
-func _add_wheel_visual(parent: Node3D, radius: float) -> void:
+func _add_wheel_visual(parent: Node3D, radius: float, tire_compound: String = "street") -> void:
 	var visual := PartMeshFactory.create_wheel_visual(radius, cell_size)
 	# Rotar 90 grados en Z para alinear el eje de rodadura Y local con el eje transversal X del collider de rueda
 	visual.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	if tire_compound == "mud_terrain":
+		visual.scale = Vector3(1.0, 1.15, 1.0) # Banda más ancha todoterreno
 	parent.add_child(visual)
 
 func _add_box_visual(parent: Node3D, local_pos: Vector3, part_type: int) -> void:

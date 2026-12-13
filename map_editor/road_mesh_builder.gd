@@ -33,7 +33,7 @@ static func build_road_node(curve: Curve3D, config: Dictionary = {}) -> Node3D:
 	var mi := MeshInstance3D.new()
 	mi.name = "RoadMeshInstance"
 	mi.mesh = mesh
-	mi.material_override = get_default_road_material()
+	mi.material_override = get_material_for_config(config)
 	container.add_child(mi)
 
 	var with_collision: bool = config.get("generate_collision", true)
@@ -156,7 +156,8 @@ static func get_cross_section_profile(config: Dictionary) -> Array[Dictionary]:
 	var w_curb: float = config.get("curb_width", DEFAULT_CURB_WIDTH)
 	var h_base: float = config.get("safety_elevation", SAFETY_ELEVATION)
 	var h_road: float = h_base + config.get("road_thickness", DEFAULT_ROAD_THICKNESS)
-	var h_curb: float = h_road + config.get("curb_height", DEFAULT_CURB_HEIGHT)
+	var has_curbs: bool = bool(config.get("has_curbs", true))
+	var h_curb: float = (h_road + config.get("curb_height", DEFAULT_CURB_HEIGHT)) if has_curbs else (h_road - 0.03)
 	var h_center: float = h_road + config.get("cross_fall", 0.015)
 
 	var x_outer := w_lane + w_sh + w_curb
@@ -232,4 +233,19 @@ void fragment() {
 """
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
+	return mat
+
+static func get_material_for_config(config: Dictionary) -> ShaderMaterial:
+	var mat := get_default_road_material()
+	var is_dirt: bool = str(config.get("surface_type", "asphalt")) == "dirt"
+	var has_curbs: bool = bool(config.get("has_curbs", true))
+	if is_dirt:
+		mat.set_shader_parameter("asphalt_color", Color(0.45, 0.33, 0.21))
+		mat.set_shader_parameter("shoulder_color", Color(0.36, 0.27, 0.18))
+		mat.set_shader_parameter("line_color", Color(0.48, 0.36, 0.24))
+		mat.set_shader_parameter("roughness", 0.94)
+	if is_dirt or not has_curbs:
+		var sh_col := Color(0.36, 0.27, 0.18) if is_dirt else Color(0.35, 0.32, 0.28)
+		mat.set_shader_parameter("curb_color_a", sh_col)
+		mat.set_shader_parameter("curb_color_b", sh_col)
 	return mat

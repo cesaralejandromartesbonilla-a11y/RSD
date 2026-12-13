@@ -21,6 +21,7 @@ Thumbs.db
 *.log
 *.swp
 *~
+~*.dll
 
 # Credentials
 credentials.env

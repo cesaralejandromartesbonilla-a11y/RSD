@@ -7,21 +7,28 @@
 class_name StructureBuilderTool
 extends Node3D
 
+const RaceGateBuilderScript = preload("res://map_editor/race_gate_builder.gd")
+
 const PRESETS: Array[Dictionary] = [
-	{ "id": "block",    "name": "🧱 Bloque",     "size": Vector3(4.0, 2.0, 4.0), "color": Color(0.45, 0.50, 0.58) },
-	{ "id": "ramp",     "name": "📐 Rampa",      "size": Vector3(4.0, 2.0, 6.0), "color": Color(0.85, 0.55, 0.20) },
-	{ "id": "pillar",   "name": "🏛️ Pilar",      "size": Vector3(1.5, 6.0, 1.5), "color": Color(0.55, 0.58, 0.62) },
-	{ "id": "bridge",   "name": "🌉 Puente",     "size": Vector3(4.0, 0.6, 8.0), "color": Color(0.35, 0.45, 0.60) },
+	{ "id": "block",         "name": "🧱 Bloque",     "size": Vector3(4.0, 2.0, 4.0),  "color": Color(0.45, 0.50, 0.58) },
+	{ "id": "ramp",          "name": "📐 Rampa",      "size": Vector3(4.0, 2.0, 6.0),  "color": Color(0.85, 0.55, 0.20) },
+	{ "id": "pillar",        "name": "🏛️ Pilar",      "size": Vector3(1.5, 6.0, 1.5),  "color": Color(0.55, 0.58, 0.62) },
+	{ "id": "bridge",        "name": "🌉 Puente",     "size": Vector3(4.0, 0.6, 8.0),  "color": Color(0.35, 0.45, 0.60) },
 	{ "id": "wall",          "name": "🚧 Muro",       "size": Vector3(4.0, 1.5, 0.6),  "color": Color(0.75, 0.35, 0.25) },
 	{ "id": "platform",      "name": "⚡ Plataforma", "size": Vector3(6.0, 0.5, 6.0),  "color": Color(0.32, 0.52, 0.48) },
 	{ "id": "vehicle_spawn", "name": "🚩 Spawn",      "size": Vector3(3.6, 0.25, 5.0), "color": Color(0.15, 0.85, 0.45), "unique": true },
+	{ "id": "start_line",    "name": "🚦 Partida",    "size": Vector3(8.5, 4.6, 1.2),  "color": Color(0.15, 0.88, 0.45), "gate": "start" },
+	{ "id": "finish_line",   "name": "🏁 Meta",       "size": Vector3(8.5, 4.6, 1.2),  "color": Color(0.95, 0.95, 0.95), "gate": "finish" },
 ]
 
 var _container: Node3D = null
-var _placed_records: Array[Dictionary] = [] # { "node": StaticBody3D, "preset": int, "pos": Vector3, "yaw": float }
+var _placed_records: Array[Dictionary] = [] # { "node": StaticBody3D, "preset": int, "pos": Vector3, "yaw": float, "track_id": String }
 var _ghost_mi: MeshInstance3D = null
 var _ghost_mat: StandardMaterial3D = null
 var _last_ghost_preset: int = -1
+var _pending_link_start_idx: int = -1
+var _link_counter: int = 0
+var _links_mi: MeshInstance3D = null
 
 func _ready() -> void:
 	_build_ghost()
@@ -38,6 +45,8 @@ func _build_ghost() -> void:
 	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ghost_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_ghost_mi.material_override = _ghost_mat
+	_ghost_mi.mesh = _build_mesh_for_preset(0)
+	_last_ghost_preset = 0
 	add_child(_ghost_mi)
 
 func hide_preview() -> void:
@@ -71,7 +80,7 @@ func place_structure(world_root: Node3D, hit_pos: Vector3, preset_idx: int, yaw_
 	var pos := get_snapped_pos(hit_pos, snap_grid)
 	return _spawn_body(world_root, idx, pos, yaw_deg)
 
-func _spawn_body(world_root: Node3D, idx: int, pos: Vector3, yaw_deg: float) -> StaticBody3D:
+func _spawn_body(world_root: Node3D, idx: int, pos: Vector3, yaw_deg: float, track_id: String = "") -> StaticBody3D:
 	if world_root == null:
 		return null
 	if _container == null or not is_instance_valid(_container) or _container.get_parent() != world_root:
@@ -111,10 +120,28 @@ func _spawn_body(world_root: Node3D, idx: int, pos: Vector3, yaw_deg: float) -> 
 	cs.shape = _build_shape_for_preset(idx)
 	if p["id"] != "ramp":
 		cs.position = Vector3(0.0, (p["size"] as Vector3).y * 0.5, 0.0)
-	body.add_child(cs)
+	if p.has("gate"):
+		# Estructura de línea de Partida / Meta (Area3D interactiva sin bloquear el paso)
+		mi.queue_free()
+		cs.queue_free()
+		var gate_node := RaceGateBuilderScript.build_gate(str(p["gate"]), 8.5, 4.6, 0.0, track_id, false)
+		body.add_child(gate_node)
+		body.set_meta("gate_type", str(p["gate"]))
+		body.set_meta("track_id", track_id)
+		# Collider mínimo en la base lateral solo para poder seleccionarla/demolerla
+		var base_cs := CollisionShape3D.new()
+		var base_bs := BoxShape3D.new()
+		base_bs.size = Vector3(0.6, 4.6, 0.6)
+		base_cs.shape = base_bs
+		base_cs.position = Vector3(-4.25, 2.3, 0.0)
+		body.add_child(base_cs)
+	else:
+		body.add_child(cs)
 
 	_container.add_child(body)
-	_placed_records.append({ "node": body, "preset": idx, "pos": pos, "yaw": yaw_deg })
+	_placed_records.append({ "node": body, "preset": idx, "pos": pos, "yaw": yaw_deg, "track_id": track_id })
+	if track_id != "":
+		_refresh_link_lines()
 	return body
 
 func undo_last() -> bool:
@@ -151,6 +178,100 @@ func clear_all() -> void:
 				n.get_parent().remove_child(n)
 			n.queue_free()
 	_placed_records.clear()
+	_pending_link_start_idx = -1
+	_refresh_link_lines()
+
+func link_gate_node(obj: Object) -> String:
+	if not (obj is Node):
+		return ""
+	var idx := _find_record_index(obj as Node)
+	if idx < 0:
+		return ""
+	var rec: Dictionary = _placed_records[idx]
+	var preset_idx := int(rec.get("preset", -1))
+	if preset_idx < 0 or preset_idx >= PRESETS.size() or not PRESETS[preset_idx].has("gate"):
+		return ""
+	var gtype := str(PRESETS[preset_idx]["gate"])
+	if gtype == "start":
+		_pending_link_start_idx = idx
+		return "🚦 Partida seleccionada — apunta a una Meta y pulsa [L]"
+	elif gtype == "finish":
+		if _pending_link_start_idx < 0 or _pending_link_start_idx >= _placed_records.size():
+			return "⚠️ Primero selecciona una Partida con [L]"
+		_link_counter += 1
+		var tid := "link_%d" % _link_counter
+		_apply_track_id_to_record(_pending_link_start_idx, tid)
+		_apply_track_id_to_record(idx, tid)
+		_pending_link_start_idx = -1
+		_refresh_link_lines()
+		return "🔗 Partida y Meta vinculadas (%s)" % tid
+	return ""
+
+func _find_record_index(node: Node) -> int:
+	var cur: Node = node
+	while cur != null:
+		if cur.has_meta("is_placed_structure"):
+			for i in range(_placed_records.size()):
+				if _placed_records[i].get("node") == cur:
+					return i
+			return -1
+		cur = cur.get_parent()
+	return -1
+
+func _apply_track_id_to_record(idx: int, track_id: String) -> void:
+	_placed_records[idx]["track_id"] = track_id
+	var body: Node = _placed_records[idx].get("node")
+	if body == null or not is_instance_valid(body):
+		return
+	body.set_meta("track_id", track_id)
+	for ch in body.get_children():
+		if ch.name.begins_with("RaceGate_"):
+			ch.set_meta("track_id", track_id)
+			for sub in ch.get_children():
+				if sub is Area3D:
+					sub.set_meta("track_id", track_id)
+
+func _refresh_link_lines() -> void:
+	if _links_mi == null or not is_instance_valid(_links_mi):
+		_links_mi = MeshInstance3D.new()
+		_links_mi.name = "RaceGateLinkLines"
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.25, 0.92, 1.0, 0.9)
+		_links_mi.material_override = mat
+		add_child(_links_mi)
+	var by_id: Dictionary = {}
+	for rec in _placed_records:
+		var tid := str(rec.get("track_id", ""))
+		if tid == "":
+			continue
+		if not by_id.has(tid):
+			by_id[tid] = []
+		by_id[tid].append(Vector3(rec["pos"]) + Vector3(0.0, 4.2, 0.0))
+	var im := ImmediateMesh.new()
+	var has_line := false
+	for pts in by_id.values():
+		if (pts as Array).size() >= 2:
+			if not has_line:
+				im.surface_begin(Mesh.PRIMITIVE_LINES)
+				has_line = true
+			im.surface_add_vertex(pts[0])
+			im.surface_add_vertex(pts[1])
+	if has_line:
+		im.surface_end()
+	_links_mi.mesh = im
+
+func get_linked_pairs_count() -> int:
+	var by_id: Dictionary = {}
+	for rec in _placed_records:
+		var tid := str(rec.get("track_id", ""))
+		if tid != "":
+			by_id[tid] = int(by_id.get(tid, 0)) + 1
+	var pairs := 0
+	for cnt in by_id.values():
+		if int(cnt) >= 2:
+			pairs += 1
+	return pairs
 
 func get_structure_count() -> int:
 	return _placed_records.size()
@@ -170,7 +291,7 @@ func serialize() -> Array[Dictionary]:
 		var n = rec.get("node")
 		if n != null and is_instance_valid(n):
 			var p: Vector3 = rec["pos"]
-			out.append({ "preset": rec["preset"], "x": p.x, "y": p.y, "z": p.z, "yaw": rec["yaw"] })
+			out.append({ "preset": rec["preset"], "x": p.x, "y": p.y, "z": p.z, "yaw": rec["yaw"], "track_id": str(rec.get("track_id", "")) })
 	return out
 
 func deserialize(world_root: Node3D, arr: Array) -> void:
@@ -180,7 +301,9 @@ func deserialize(world_root: Node3D, arr: Array) -> void:
 			var idx := int(item.get("preset", 0))
 			var pos := Vector3(float(item.get("x", 0.0)), float(item.get("y", 0.0)), float(item.get("z", 0.0)))
 			var yaw := float(item.get("yaw", 0.0))
-			_spawn_body(world_root, idx, pos, yaw)
+			var tid := str(item.get("track_id", ""))
+			_spawn_body(world_root, idx, pos, yaw, tid)
+	_refresh_link_lines()
 
 func _build_mesh_for_preset(idx: int) -> Mesh:
 	var p: Dictionary = PRESETS[idx]

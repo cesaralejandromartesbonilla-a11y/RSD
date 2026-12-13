@@ -23,6 +23,7 @@ var _road_preview_mi: MeshInstance3D = null
 var _road_preview_imm: ImmediateMesh = null
 var _road_preview_mat: StandardMaterial3D = null
 var _last_waypoints: Array[Vector3] = []
+var _last_marker_sig: String = ""
 
 func _ready() -> void:
 	_build_sculpt_cursor()
@@ -122,6 +123,7 @@ func update_sculpt_preview(hit_pos: Vector3, radius: float, is_lowering: bool) -
 	if _sculpt_cursor == null:
 		return
 	_sculpt_cursor.visible = true
+	_sculpt_arrow.visible = true
 	_sculpt_cursor.position = hit_pos + Vector3(0.0, 0.12, 0.0)
 	_sculpt_ring.scale = Vector3(radius, 1.0, radius)
 
@@ -135,6 +137,18 @@ func update_sculpt_preview(hit_pos: Vector3, radius: float, is_lowering: bool) -
 		_sculpt_mat.albedo_color = col
 		_sculpt_mat.emission = Color(0.20, 0.90, 0.55)
 		_sculpt_arrow.rotation_degrees = Vector3.ZERO
+
+## Actualiza el cursor 3D del Pincel de Pintura de Bioma.
+func update_biome_preview(hit_pos: Vector3, radius: float, color: Color) -> void:
+	hide_all()
+	if _sculpt_cursor == null:
+		return
+	_sculpt_cursor.visible = true
+	_sculpt_arrow.visible = false
+	_sculpt_cursor.position = hit_pos + Vector3(0.0, 0.12, 0.0)
+	_sculpt_ring.scale = Vector3(radius, 1.0, radius)
+	_sculpt_mat.albedo_color = Color(color.r, color.g, color.b, 0.55)
+	_sculpt_mat.emission = color
 
 ## Actualiza el fantasma 3D de la veta mineral en la posición del cursor.
 func update_mineral_preview(hit_pos: Vector3, ore_id: StringName, is_valid: bool) -> void:
@@ -152,25 +166,40 @@ func update_mineral_preview(hit_pos: Vector3, ore_id: StringName, is_valid: bool
 		_mineral_ghost_mat.emission = Color(0.95, 0.15, 0.15)
 
 ## Actualiza los marcadores de nodos viales y la previsualización de trayectoria curva hacia el cursor.
-func update_road_preview(waypoints: Array[Vector3], hover_pos: Vector3, has_hover: bool) -> Dictionary:
+func update_road_preview(
+	waypoints: Array[Vector3],
+	hover_pos: Vector3,
+	has_hover: bool,
+	all_nodes: Array[Dictionary] = [],
+	selected_node: Dictionary = {},
+	drag_road_wps: Array[Vector3] = [],
+	drag_road_closed: bool = false,
+	multi_selected: Array[Dictionary] = [],
+	edit_mode: bool = false
+) -> Dictionary:
 	hide_all()
 	if _road_markers_root: _road_markers_root.visible = true
-	_sync_road_markers(waypoints)
+	_sync_road_markers(waypoints, all_nodes, selected_node, multi_selected, edit_mode)
 	var status := {"min_radius": INF, "hairpins": 0, "preview_len": 0.0}
 
 	if _road_preview_imm == null:
 		return status
 	_road_preview_imm.clear_surfaces()
 
-	if not has_hover or waypoints.is_empty():
-		return status
+	var preview_wps: Array[Vector3] = []
+	var preview_closed: bool = false
+	if drag_road_wps.size() >= 2:
+		preview_wps = drag_road_wps.duplicate()
+		preview_closed = drag_road_closed
+	else:
+		if not has_hover or waypoints.is_empty() or selected_node.get("found", false):
+			return status
+		preview_wps = waypoints.duplicate()
+		if (hover_pos - preview_wps[-1]).length() < 3.0:
+			return status
+		preview_wps.append(hover_pos)
 
-	var preview_wps: Array[Vector3] = waypoints.duplicate()
-	if (hover_pos - preview_wps[-1]).length() < 3.0:
-		return status
-	preview_wps.append(hover_pos)
-
-	var res = InertialRoadGeneratorScript.generate_road(preview_wps, false)
+	var res = InertialRoadGeneratorScript.generate_road(preview_wps, preview_closed)
 	if not res.success or res.curve == null:
 		return status
 
@@ -199,25 +228,54 @@ func update_road_preview(waypoints: Array[Vector3], hover_pos: Vector3, has_hove
 
 	return status
 
-func _sync_road_markers(waypoints: Array[Vector3]) -> void:
+func _sync_road_markers(
+	waypoints: Array[Vector3],
+	all_nodes: Array[Dictionary] = [],
+	selected_node: Dictionary = {},
+	multi_selected: Array[Dictionary] = [],
+	edit_mode: bool = false
+) -> void:
 	if _road_markers_root == null:
 		return
-	if waypoints == _last_waypoints:
+	var nodes_to_draw: Array[Dictionary] = all_nodes
+	if nodes_to_draw.is_empty():
+		for i in range(waypoints.size()):
+			nodes_to_draw.append({ "road_idx": -1, "node_idx": i, "pos": waypoints[i] })
+	var sel_r: int = int(selected_node.get("road_idx", -99)) if selected_node.get("found", false) else -99
+	var sel_n: int = int(selected_node.get("node_idx", -99)) if selected_node.get("found", false) else -99
+	var multi_keys: Dictionary = {}
+	for ms in multi_selected:
+		multi_keys["%d:%d" % [int(ms["road_idx"]), int(ms["node_idx"])]] = true
+	var sig := "%d:%d:%d:%s:%s:%s" % [nodes_to_draw.size(), sel_r, sel_n, str(multi_keys.keys()), str(edit_mode), str(nodes_to_draw)]
+	if sig == _last_marker_sig:
 		return
-	_last_waypoints = waypoints.duplicate()
+	_last_marker_sig = sig
 	for child in _road_markers_root.get_children():
 		child.queue_free()
-	for i in range(waypoints.size()):
+	var base_rad: float = 2.10 if edit_mode else 0.70
+	var sel_rad: float = 2.55 if edit_mode else 0.90
+	for idx in range(nodes_to_draw.size()):
+		var nd: Dictionary = nodes_to_draw[idx]
+		var r_idx: int = int(nd.get("road_idx", -1))
+		var n_idx: int = int(nd.get("node_idx", 0))
+		var is_sel: bool = (r_idx == sel_r and n_idx == sel_n) or multi_keys.has("%d:%d" % [r_idx, n_idx])
 		var mi := MeshInstance3D.new()
 		var sph := SphereMesh.new()
-		sph.radius = 0.75
-		sph.height = 1.5
+		sph.radius = sel_rad if is_sel else base_rad
+		sph.height = sph.radius * 2.0
 		mi.mesh = sph
-		mi.position = waypoints[i] + Vector3(0.0, 0.85, 0.0)
+		var pos_v := Vector3(nd["pos"])
+		mi.position = pos_v + Vector3(0.0, 0.85, 0.0)
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.15, 0.85, 1.0) if i < waypoints.size() - 1 else Color(0.25, 1.0, 0.45)
+		if is_sel:
+			mat.albedo_color = Color(1.0, 0.78, 0.15)
+		elif r_idx == -1:
+			mat.albedo_color = Color(0.25, 1.0, 0.45) if n_idx == waypoints.size() - 1 else Color(0.15, 0.85, 1.0)
+		else:
+			mat.albedo_color = Color(0.45, 0.72, 0.95)
 		mat.emission_enabled = true
 		mat.emission = mat.albedo_color
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.no_depth_test = edit_mode
 		mi.material_override = mat
 		_road_markers_root.add_child(mi)

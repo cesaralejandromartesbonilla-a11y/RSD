@@ -23,25 +23,28 @@ La infraestructura base ya está implementada, desacoplada de `BuildMode` y veri
 ### 🔹 Bloque A — Pinceles Avanzados, Pintura de Superficies y UX de Editor
 - **Nuevos modos de Pincel (`SCULPT`) con `zylann.voxel` (`VoxelTerrainManager`):**
   - [x] *Añadir / Cavar / Aplanar (Terraza) / Suavizar (Smooth):* Implementados sobre `VoxelTerrain` + `VoxelMesherTransvoxel`, con redimensión de radio en tiempo real manteniendo `[R]` + mouse estilo Blender.
-  - [ ] *Pintura de Bioma / Superficie:* Pincel dedicado para pintar zonas reales de **Barro ($\mu=0.35$)**, **Tierra ($\mu=0.65$)**, **Hierba ($\mu=0.45$)** o **Grava**, conectadas directo con `SurfaceMaterialDetector` y un *splatmap* en el shader de terreno.
-- [ ] **Historial Autónomo (`TerrainUndoRedo`):** Deshacer/rehacer (`Ctrl+Z` / `Ctrl+Y`) unificado para trazos de escultura, nodos de carretera y vetas (actualmente disponible para vías y estructuras).
-- [ ] **Feedback / Retardo Táctil de Construcción (~1s):** Nota de UX observada durante pruebas Voxel: añadir un breve retardo/carga intencional (~0.5–1.0s con barra/efecto) al aplicar herramientas de terreno pesadas da sensación de "maquinaria pesada / construcción" (implementar como opción configurable en fase posterior).
+  - [x] *Pintura de Bioma / Superficie y Llantas Especializadas:* Pincel dedicado `[5] 🎨 Bioma / Suelo` (`BiomeSplatMap`, `512×512 RGBA8`) para **Barro ($\mu=0.35$)**, **Hierba ($\mu=0.45$)**, **Tierra ($\mu=0.65$)** y **Grava ($\mu=0.55$)** conectado a `SurfaceMaterialDetector` (con matriz `TIRE_SURFACE_MULT` y compuestos `slick`/`street`/`mud_terrain` desde `PartData` + `VehicleSpawner`), y slider de **Suavidad** en el pincel Suavizar.
+- [x] **Historial Autónomo (`TerrainUndoRedo`):** Deshacer/rehacer (`Ctrl+Z` / `Ctrl+Y`) unificado (`MAX_HISTORY = 50`) para trazos de escultura Voxel (`VoxelTool.copy/paste`), nodos/vías de carretera, vetas minerales y estructuras.
+- [x] **Feedback / Retardo Táctil de Construcción (Cola FIFO):** Cola secuencial cronológica en `Pincel Relieve` y `Bioma / Suelo` (`⏳ Retardo: ON/OFF`, `420 ms` base + `95 ms/paso`) con marcadores húmedos translúcidos que "secan" en el orden exacto del trazo.
 - [x] **Gestor Visual de Mapas (`MapDialog`):** Diálogo modal Guardar/Cargar/Eliminar `.rsdmap` + `.sqlite` (terreno Voxel, vetas minerales, vías y estructuras) con vista previa de estadísticas.
-- [x] **HUD Contextual Flotante y `[F1] Atajos`:** Barra inferior compacta, paneles flotantes por herramienta activa y selector `🧱 Mapa: Voxel` / `🗺️ Mapa: Default` en `[4] Generar Mapa` (sin regenerar automáticamente al seleccionar la herramienta).
+- [x] **HUD Contextual Flotante, Animación Deslizante y `[F1] Atajos`:** Barra inferior compacta de una sola fila con transición deslizante (`Tween` al pulsar `[G]`), Catálogo flotante de Estructuras (`[Tab]`) con píldora de feedback, atajos unificados en `[F1]` (`Ctrl+S`/`Ctrl+L`, `Ctrl+Z`/`Ctrl+Y`, `[R]`, `[X]`) y selector `🧱 Mapa: Voxel` / `🗺️ Mapa: Default` en `[4] Generar Mapa`.
 
 ### 🔹 Bloque B — "Road Tool 2.0": Edición 3D de Nodos, Elevación y Tipos de Vía
 - [x] **Generador Vial V3 (`RoadV3Builder`):** Catmull-Rom centrípeto, perfil vertical PCHIP, peralte multi-velocidad con Acordeón, vallas exteriores, botón `race road: on/off` y panel `⚙️ config` en vivo (`tier_max_bank_deg`, `tier_cap_small_deg`, `cap_radius_lo`, `cap_radius_hi`, `banked_radius_m`, `tier_substeps`).
-- [ ] **Manipulación directa de `RoadNode`s existentes:** Seleccionar y arrastrar un nodo ya colocado para reconfigurar la curva en vivo sin rehacer el tramo.
-- [ ] **Perfil Vertical (Puentes, Rampas y Desniveles):** Modificar altura $Y$ de nodos individuales (`Shift + Rueda` o gizmo vertical) con interpolación suave de pendiente y pilares/puentes cuando el tramo supera cierta altura sobre el suelo.
-- [ ] **Preajustes de Calzada:** Alternar entre *Autopista* ($R_{min}=45\text{m}$, 2+2 o ancha), *Carretera Asfaltada* ($R_{min}=25\text{m}$) y *Pista de Tierra / Rally* ($\mu=0.65$, sin bordillos).
+- [x] **Manipulación directa de `RoadNode`s existentes:** Arrastrar nodos en vivo con vista previa ligera y caché incremental por tramo (`_segment_cache`), borrar nodo (`[X]`/`[Supr]`) o vía completa (`Shift+[X]`/`[Supr]`) con Undo/Redo.
+- [x] **Perfil Vertical (Puentes y Rampas/Serpentinas):** Altura $Y$ por nodo (`Shift + Rueda` / `[E]`/`[Q]`), 4 tipos de puente por distancia (`Viga`, `Celosía`, `Arco`, `Colgante`) con evitación de vías inferiores, modos de subida (`Directa`, `Terraplén`, `Serpentina Vial`) y túneles automáticos arqueados con excavación Voxel.
+- [ ] **Refinamiento de Puentes, Rampas, Serpentinas y Túneles (Casos límite):** Revisión detallada pendiente para casos límite de puentes en zonas bajas, ajuste de serpentinas/rampas en laderas extremas y transición involuntaria túnel $\to$ puente cuando la excavación perfora techos delgados.
+- [x] **Preajustes de Calzada:** Alternar entre *Autopista* ($R_{min}=45\text{m}$), *Carretera Asfaltada* ($R_{min}=25\text{m}$) y *Pista Rally* ($\mu=0.65$, sin bordillos/vallas), con `race road: on/off` independiente por vía y ajuste de cuneta (`shoulder_width`).
+- [x] **Modo Editar Nodos 2.0 (`RoadNodeEditor`):** Alternador `Modo: Trazar / Editar`, selección múltiple y por caja, `Rejilla 2m`, `Ctrl+C / Ctrl+V` de tramos, elevación `[E]`/`[Q]` sobre selección y marcadores 3× visibles (`no_depth_test`).
 
 ### 🔹 Bloque C — Estructuras, Props y Puntos de Interés
 - [x] **Modo Estructuras (`[G]` / `StructureBuilderTool`):** HUD alterna con Bloque, Rampa, Pilar, Puente, Muro, Plataforma y **`🚩 Spawn`** único del vehículo (sincronizado con el Taller `BuildMode` y el modo Conducir).
-- [ ] **Props y Puntos de Interés:** Obstáculos de rocas/troncos, banderas de *Checkpoint* / meta (`Area3D` cronometrada) y estación de descarga / refinería minera fija.
+- [x] **Líneas de Partida / Meta, Conexión Opcional y Telemetría (`RaceGateBuilder` + `RaceTimerHud`):** Arcos automáticos en carreteras (`🏁 Líneas Meta: ON/OFF`) y estructuras libres (`[7] 🚦 Partida`, `[8] 🏁 Meta`), conexión opcional (`[L]`), cronómetro superior desplegable con subida automática al cruzar meta, Top 3 persistido (`user://race_records.json`), telemetría (`Máx km/h`, `Distancia`, `Prom km/h`, `Carretera/Libre`) y ventana flotante **`📊 Telemetría de Tramo`** al seleccionar un poste desde el Road Tool.
+- [ ] **Props y Puntos de Interés (Segunda Ronda):** Obstáculos de rocas/troncos, banderas de *Checkpoint* intermedias y estación de descarga / refinería minera fija.
 
 ### 🔹 Bloque D — Streaming Continuo en Conducción y Rendimiento
 - [x] **Cargador por Chunks Horneados (`VoxelBakedChunkLoader`):** Caché incremental de chunks `32×32m` horneados a `MeshInstance3D` + `StaticBody3D` (`ConcavePolygonShape3D`) con marcado sucio por región esculpida y streaming alrededor del vehículo al conducir.
-- [ ] **Optimización avanzada:** LOD de malla reducido para chunks lejanos y limpieza de colisionadores fuera de rango.
+- [x] **Optimización avanzada:** Streaming en 3 anillos en `VoxelBakedChunkLoader`: LOD de malla reducido 2× (`VoxelBuffer.downscale_to` + `BakedMeshLOD`) en chunks lejanos sin colisionador, limpieza/liberación automática de `BakedCol` fuera del radio físico y evicción de caché fuera de rango.
 
 ---
 
