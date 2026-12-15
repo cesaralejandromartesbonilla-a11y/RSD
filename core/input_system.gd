@@ -264,7 +264,6 @@ class InputBus:
 			var is_front: bool = (float(w.position.z) <= mid_z) or (absf(max_z - min_z) < 1.0)
 			if is_front:
 				add_wire(InputWire.new("steer", w.position, "steer", false, 1.0))
-			add_wire(InputWire.new("brake", w.position, "brake", false, 1.0))
 
 		for m in motors:
 			add_wire(InputWire.new("throttle", m.position, "throttle", false, 1.0))

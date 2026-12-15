@@ -29,11 +29,7 @@ func _ready() -> void:
 
 func _register_mvp_parts() -> void:
 	# ── Estructura (Vigas / Bloques) ────────────────────────────────────────
-	_add(9,  "⬛ Bloque Básico 1x1", 0)  # BEAMS — cubo estructural
-	_add(65, "🪵 Viga Beam 7",      0)
-	_add(66, "📐 Viga 45°x2 (Aero)", 0)
-	_add(67, "📐 Viga 45°x3 (Aero)", 0)
-	_add(68, "📐 Viga 45°x4 (Aero)", 0)
+	_add(9,  "⬛ Bloque Básico 1x1", 0)  # BEAMS — extensible con Extensor
 
 	# ── Conectores y Ejes ───────────────────────────────────────────────────
 	_add(14, "🔗 Eje Axis 1x2 (2 Vox)", 1)  # CONNECTORS
@@ -55,23 +51,42 @@ func _register_mvp_parts() -> void:
 	_add(26, "🔵 Rueda Calle (Street)", 2)
 	_add(49, "🟫 Rueda Todoterreno",    2)
 	_add(31, "🔘 Rueda Street 2",       2)
-	_add(39, "📐 Suspensión 1x1",       2)
-	_add(76, "📐 Suspensión Media",     2)
-	_add(235, "🛑 Freno Disco 1",       2)
+	_add(39,  "📐 Suspensión 1x1",            2)
+	_add(76,  "📐 Suspensión Media",          2)
+	_add(377, "🏜️ Suspensión Trophy",         2)
+	_add(235, "🛑 Freno Disco 1 (900 Nm)",    2)
+	_add(236, "🛑 Freno Disco 2 (1400 Nm)",   2)
+	_add(237, "🛑 Freno Disco 3 (2000 Nm)",   2)
+	_add(92,  "🔩 Pistón Hidráulico 1",       2)
+	_add(139, "🔩 Pistón Hidráulico 2",       2)
+	_add(140, "🔩 Pistón Hidráulico 3",       2)
+	_add(193, "🚜 Rueda Tractor",             2)
+	_add(152, "⚙️ Rueda de Oruga",            2)
 
 	# ── Motores ─────────────────────────────────────────────────────────────
-	_add(23, "⚡ Motor Electro 1",       3)  # ENGINES — 40 Nm
-	_add(29, "⚡ Motor Electro 2",       3)  # 70 Nm
-	_add(30, "⚡ Motor Electro 3",       3)  # 110 Nm
+	_add(23,  "⚡ Motor Electro 1",         3)  # ENGINES — 20 Nm
+	_add(29,  "⚡ Motor Electro 2",         3)  # 35 Nm
+	_add(30,  "⚡ Motor Electro 3",         3)  # 55 Nm
+	_add(58,  "🔥 Motor Combustión 1",      3)  # 40 Nm
+	_add(260, "🔥 Motor V-Engine",          3)  # 185 Nm
+	_add(304, "🔥 Motor Duke",              3)  # 210 Nm
+	_add(201, "🌀 Motor Rotativo V1",       3)  # 95 Nm
+	_add(123, "💨 Motor Neumático 1",       3)  # 45 Nm
 
-	# ── Especiales: Aerodinámica y Cargas (SPECIALS = 4) ────────────────────
-	_add(350, "🌬️ Plancha Aero 1x1", 4)  # SPECIALS
-	_add(351, "🌬️ Plancha Aero 1x2", 4)
-	_add(352, "🌬️ Plancha Aero 2x2", 4)
-	_add(117, "⚖️ Lastre 15kg",         4)
-	_add(118, "⚖️ Lastre 50kg",         4)
-	_add(105, "⚖️ Lastre 100kg",        4)
-	_add(27,  "💺 Asiento Cabina",       4)
+	# ── Motores de Combustión Modulares por Partes (370..374) ───────────────
+	_add(370, "🔩 Base Cárter / Cigüeñal",  3)
+	_add(371, "🧱 Bloque Cilindro",         3)
+	_add(372, "🔺 Culata / Cubierta",       3)
+	_add(373, "💨 Colector de Escape",      3)
+	_add(374, "⚙️ Volante de Inercia",      3)
+
+	# ── Especiales: Aerodinámica y Fluidos (SPECIALS = 4) ───────────────────
+	_add(350, "🌬️ Plancha Aero 1x1",       4)  # SPECIALS
+	_add(351, "🌬️ Plancha Aero 1x2",       4)
+	_add(352, "🌬️ Plancha Aero 2x2",       4)
+	_add(27,  "💺 Asiento Cabina",          4)
+	_add(375, "💧 Tanque Fluido Modular",   4)
+	_add(376, "📡 Conector de Datos (Bus)", 4)
 
 	# ── Factorías y Minería Modular (FACTORIES = 5) ────────────────────────
 	_add(360, "⛏️ Extractor Minero",    5)

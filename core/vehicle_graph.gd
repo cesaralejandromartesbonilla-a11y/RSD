@@ -33,6 +33,7 @@ class VehicleNode:
 		neighbors.erase(n)
 
 const InputSystem = preload("res://core/input_system.gd")
+const ChainLinkSolver = preload("res://core/chain_link_solver.gd")
 
 # ─── Estado del grafo ──────────────────────────────────────────────────────
 ## Todos los nodos del vehículo. Clave = hash de PartConfig.
@@ -43,6 +44,100 @@ var _root:  VehicleNode = null ## chasis / nodo raíz
 
 var total_weight: float = 0.0
 var is_fully_repaired: bool = true
+var chain_links: Array = [] ## Array[Dictionary] { "a": Vector3i, "b": Vector3i }
+var track_links: Array = [] ## Array[Dictionary] { "a": Vector3i, "b": Vector3i }
+var hose_links: Array = []  ## Array[Dictionary] { "a", "port_a", "b", "port_b", "port_type" }
+var part_settings: Dictionary = {} ## Vector3i -> Dictionary (ajustes configurables por bloque)
+var fuel_consumption_enabled: bool = false
+
+func _find_chain_sprocket_at(pos: Vector3i) -> PartConfig:
+	for node in _nodes.values():
+		var c: PartConfig = node.config
+		if c != null and c.position == pos and PartData.is_gear(c.part_type):
+			return c
+	return null
+
+func _find_wheel_at(pos: Vector3i) -> PartConfig:
+	for node in _nodes.values():
+		var c: PartConfig = node.config
+		if c != null and c.position == pos and PartData.is_wheel(c.part_type):
+			return c
+	return null
+
+func add_chain_link(pos_a: Vector3i, pos_b: Vector3i) -> bool:
+	var cfg_a: PartConfig = _find_chain_sprocket_at(pos_a)
+	var cfg_b: PartConfig = _find_chain_sprocket_at(pos_b)
+	if not ChainLinkSolver.are_sprockets_chainable(cfg_a, cfg_b):
+		return false
+	for pair in chain_links:
+		var pa: Vector3i = pair.get("a", Vector3i.ZERO)
+		var pb: Vector3i = pair.get("b", Vector3i.ZERO)
+		if (pa == pos_a and pb == pos_b) or (pa == pos_b and pb == pos_a):
+			return true
+	chain_links.append({ "a": pos_a, "b": pos_b })
+	# Unir ambos piñones como vecinos en el grafo para evitar islas huérfanas
+	var na: VehicleNode = null
+	var nb: VehicleNode = null
+	for node in _nodes.values():
+		if node.config == cfg_a:
+			na = node
+		elif node.config == cfg_b:
+			nb = node
+	if na != null and nb != null:
+		na.add_neighbor(nb)
+		nb.add_neighbor(na)
+	return true
+
+func remove_chain_links_at(pos: Vector3i) -> void:
+	for i in range(chain_links.size() - 1, -1, -1):
+		var pair: Dictionary = chain_links[i]
+		if pair.get("a", Vector3i.ZERO) == pos or pair.get("b", Vector3i.ZERO) == pos:
+			chain_links.remove_at(i)
+	for i in range(track_links.size() - 1, -1, -1):
+		var tpair: Dictionary = track_links[i]
+		if tpair.get("a", Vector3i.ZERO) == pos or tpair.get("b", Vector3i.ZERO) == pos:
+			track_links.remove_at(i)
+	for i in range(hose_links.size() - 1, -1, -1):
+		var hpair: Dictionary = hose_links[i]
+		if hpair.get("a", Vector3i.ZERO) == pos or hpair.get("b", Vector3i.ZERO) == pos:
+			hose_links.remove_at(i)
+	part_settings.erase(pos)
+
+func get_part_settings(pos: Vector3i) -> Dictionary:
+	return part_settings.get(pos, {})
+
+func set_part_setting(pos: Vector3i, key: String, value: Variant) -> void:
+	if not part_settings.has(pos):
+		part_settings[pos] = {}
+	part_settings[pos][key] = value
+
+func add_hose_link(pos_a: Vector3i, port_a: String, pos_b: Vector3i, port_b: String, port_type: int) -> bool:
+	if pos_a == pos_b:
+		return false
+	for h in hose_links:
+		var ha: Vector3i = h.get("a", Vector3i.ZERO)
+		var hb: Vector3i = h.get("b", Vector3i.ZERO)
+		if ((ha == pos_a and hb == pos_b) or (ha == pos_b and hb == pos_a)) and int(h.get("port_type", -1)) == port_type:
+			return true
+	hose_links.append({
+		"a": pos_a, "port_a": port_a,
+		"b": pos_b, "port_b": port_b,
+		"port_type": port_type
+	})
+	return true
+
+func add_track_link(pos_a: Vector3i, pos_b: Vector3i) -> bool:
+	var cfg_a: PartConfig = _find_wheel_at(pos_a)
+	var cfg_b: PartConfig = _find_wheel_at(pos_b)
+	if not ChainLinkSolver.are_wheels_trackable(cfg_a, cfg_b):
+		return false
+	for pair in track_links:
+		var pa: Vector3i = pair.get("a", Vector3i.ZERO)
+		var pb: Vector3i = pair.get("b", Vector3i.ZERO)
+		if (pa == pos_a and pb == pos_b) or (pa == pos_b and pb == pos_a):
+			return true
+	track_links.append({ "a": pos_a, "b": pos_b })
+	return true
 
 ## Bus de Entradas y Reacciones (Inspirado en Trailmakers / Etapa 3)
 var input_bus: InputSystem.InputBus = InputSystem.InputBus.new()
@@ -455,6 +550,11 @@ static func can_parts_mechanically_connect(a: PartConfig, b: PartConfig) -> bool
 		return false
 
 	# 2. Una rueda NUNCA se suelda directamente a la pared de un bloque de chasis ni a un engranaje
+	# Excepción: una rueda SÍ puede acoplarse al cardán de una suspensión o a un freno colineal
+	if a_wheel and (PartData.is_suspension(b.part_type) or PartData.is_brake(b.part_type)):
+		return _is_axle_mounting_wheel(b, a)
+	if b_wheel and (PartData.is_suspension(a.part_type) or PartData.is_brake(a.part_type)):
+		return _is_axle_mounting_wheel(a, b)
 	if (a_wheel and (b_struct or b_gear)) or (b_wheel and (a_struct or a_gear)):
 		return false
 

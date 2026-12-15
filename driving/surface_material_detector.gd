@@ -21,6 +21,7 @@ const TIRE_SURFACE_MULT: Dictionary = {
 	"street":      { "asphalt": 1.00, "wet_asphalt": 0.92, "dirt": 1.00, "gravel": 1.00, "grass": 1.00, "mud": 1.00 },
 	"all_terrain": { "asphalt": 0.92, "wet_asphalt": 0.95, "dirt": 1.12, "gravel": 1.15, "grass": 1.10, "mud": 1.10 },
 	"mud_terrain": { "asphalt": 0.85, "wet_asphalt": 0.90, "dirt": 1.15, "gravel": 1.12, "grass": 1.15, "mud": 1.45 },
+	"track":       { "asphalt": 0.72, "wet_asphalt": 0.78, "dirt": 1.25, "gravel": 1.22, "grass": 1.28, "mud": 1.75 },
 }
 
 static func get_tire_surface_multiplier(compound: String, surface_type: String) -> float:

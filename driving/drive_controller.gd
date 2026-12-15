@@ -42,11 +42,31 @@ var input_bus: InputSystem.InputBus = null
 
 # Tren Motriz y Engranajes
 var powertrain_result: PowertrainSolver.PowertrainResult = null
+const ChainMeshBuilder = preload("res://core/meshes/chain_mesh_builder.gd")
+const SuspensionMeshBuilder = preload("res://core/meshes/suspension_mesh_builder.gd")
+const HoseMeshBuilder = preload("res://core/meshes/hose_mesh_builder.gd")
 var gear_rotators: Array[Dictionary] = [] # Array de { "node": Node3D, "speed_mult": float }
+var piston_animators: Array[Dictionary] = [] # Array de { "node": Node3D, "phase": float, "stroke": float }
+var suspension_animators: Array[Dictionary] = []
+var wheel_brake_torques: Array[float] = []
+var piston_actuators: Array[Dictionary] = []
+var relay_traction_joints: Array[HingeJoint3D] = []
+var relay_steer_joints: Array[HingeJoint3D] = []
+var dynamic_hoses: Array[Dictionary] = []
+var piston_override_cmd: float = 0.0
+var chain_visuals: Array[Node3D] = []
+var crank_angle_rad: float = 0.0
+var audio_synth: Node = null
+var skid_steering_enabled: bool = false
 
 var engine_power: float = 500.0
+var motor_inertia_rate: float = 6.0
 var has_engine: bool = false
 var has_wheels: bool = false
+var fuel_consumption_enabled: bool = false
+var has_combustion_engine: bool = false
+var fuel_clusters: Array = []
+var engine_stalled: bool = false
 
 # Telemetría para HUD
 var gear_ratio_display: String = "1.0 : 1"
@@ -134,6 +154,11 @@ func setup(
 		has_engine = p_has_engine
 		has_wheels = p_has_wheels
 		engine_power = powertrain_result.total_torque
+		if powertrain_result.dominant_motor_family != 0:
+			motor_curve = PartData.get_motor_curve(powertrain_result.dominant_motor_family)
+			motor_inertia_rate = PartData.get_motor_inertia_rate(powertrain_result.dominant_motor_family)
+		if powertrain_result.modular_inertia_rate > 0.0:
+			motor_inertia_rate = powertrain_result.modular_inertia_rate
 	else:
 		# Sobrecarga para llamadas simples (tests antiguos con float)
 		engine_power = float(p_powertrain_or_torque)
@@ -166,6 +191,53 @@ func _set_motor_active(joint: HingeJoint3D, active: bool) -> void:
 	if not active:
 		joint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, 0.0)
 
+func set_piston_animators(list: Array[Dictionary]) -> void:
+	piston_animators = list
+
+func set_chain_visuals(list: Array[Node3D]) -> void:
+	chain_visuals = list
+
+func set_suspension_animators(list: Array[Dictionary]) -> void:
+	suspension_animators = list
+
+func set_wheel_brake_torques(torques: Array[float]) -> void:
+	wheel_brake_torques = torques
+
+func set_piston_actuators(list: Array[Dictionary]) -> void:
+	piston_actuators = list
+
+func set_relay_traction_joints(list: Array[HingeJoint3D]) -> void:
+	relay_traction_joints = list
+
+func set_relay_steer_joints(list: Array[HingeJoint3D]) -> void:
+	relay_steer_joints = list
+
+func set_dynamic_hoses(list: Array[Dictionary]) -> void:
+	dynamic_hoses = list
+
+func set_fuel_system(enabled: bool, clusters: Array, is_combustion: bool) -> void:
+	fuel_consumption_enabled = enabled
+	fuel_clusters = clusters
+	has_combustion_engine = is_combustion
+	engine_stalled = false
+
+func get_total_fuel_liters() -> float:
+	var total: float = 0.0
+	for cl in fuel_clusters:
+		if cl != null and "current_liters" in cl:
+			total += float(cl.current_liters)
+	return total
+
+func get_total_fuel_capacity() -> float:
+	var total: float = 0.0
+	for cl in fuel_clusters:
+		if cl != null and "capacity_liters" in cl:
+			total += float(cl.capacity_liters)
+	return total
+
+func set_audio_synth(synth: Node) -> void:
+	audio_synth = synth
+
 func _physics_process(delta: float) -> void:
 	if chassis == null or not is_instance_valid(chassis):
 		return
@@ -194,10 +266,6 @@ func _physics_process(delta: float) -> void:
 		throttle -= 1.0
 
 	var brake: bool = Input.is_physical_key_pressed(KEY_SPACE) or Input.is_action_pressed("ui_select")
-	if control_override_active:
-		volante = override_steer
-		throttle = override_throttle
-		brake = override_brake
 
 	# Si hay InputBus conectado, modular throttle y brake desde los cables
 	if input_bus != null:
@@ -211,11 +279,36 @@ func _physics_process(delta: float) -> void:
 					brake = true
 					break
 
+	if control_override_active:
+		volante = override_steer
+		throttle = override_throttle
+		brake = override_brake
+
+	# 0.5. Consumo opcional de combustible para motores de combustión
+	engine_stalled = false
+	if fuel_consumption_enabled and has_combustion_engine and has_engine:
+		var avail_fuel: float = get_total_fuel_liters()
+		if avail_fuel <= 0.0001:
+			engine_stalled = true
+			throttle = 0.0
+		else:
+			var burn_req: float = (0.25 + 1.5 * absf(throttle)) * delta
+			for cl in fuel_clusters:
+				if burn_req <= 0.00001:
+					break
+				if cl != null and float(cl.current_liters) > 0.0:
+					var take: float = minf(burn_req, float(cl.current_liters))
+					if cl.consume(take):
+						burn_req -= take
+
 	# 1. Dirección Desacoplada con Retorno Automático (Entrada -> Reacción por Rueda)
 	var active_steer_count: int = 0
 	var first_steer_deg: float = 0.0
+	var all_steer_joints: Array[HingeJoint3D] = []
+	all_steer_joints.append_array(steer_joints)
+	all_steer_joints.append_array(relay_steer_joints)
 
-	for joint in steer_joints:
+	for joint in all_steer_joints:
 		if not is_instance_valid(joint):
 			continue
 		active_steer_count += 1
@@ -274,10 +367,10 @@ func _physics_process(delta: float) -> void:
 
 	# Dinámica de RPM del motor (ralentí 800 RPM hasta 3200 RPM con acelerador)
 	var throttle_abs := absf(throttle)
-	var target_rpm: float = 800.0 + (throttle_abs * 2400.0)
+	var target_rpm: float = 0.0 if engine_stalled else (800.0 + (throttle_abs * 2400.0))
 	var wheel_coupled_rpm := (avg_wheel_spd / TAU) * 60.0 * final_ratio
 	target_rpm = maxf(target_rpm, wheel_coupled_rpm)
-	current_rpm = lerpf(current_rpm, target_rpm, delta * 6.0)
+	current_rpm = lerpf(current_rpm, target_rpm, delta * motor_inertia_rate)
 
 	# 3. Animación Cinemática de Engranajes y Ejes en Tiempo Real
 	if not gear_rotators.is_empty():
@@ -290,6 +383,75 @@ func _physics_process(delta: float) -> void:
 				continue
 			if rot_node != null and is_instance_valid(rot_node):
 				rot_node.rotate_y(mult * engine_rad_s * rot_sign * delta)
+
+	# 3.1. Animación de pistones y cadenas según ángulo del cigüeñal
+	var d_crank_step: float = (current_rpm / 60.0) * TAU * delta
+	crank_angle_rad = fmod(crank_angle_rad + d_crank_step, 4.0 * PI)
+	for cv in chain_visuals:
+		if cv != null and is_instance_valid(cv):
+			ChainMeshBuilder.update_chain_visual(cv, d_crank_step)
+	if audio_synth != null and is_instance_valid(audio_synth):
+		audio_synth.set("rpm", current_rpm)
+		audio_synth.set("throttle", throttle_abs)
+	for p_entry in piston_animators:
+		var p_node: Node3D = p_entry.get("node")
+		if p_node != null and is_instance_valid(p_node):
+			var phase: float = float(p_entry.get("phase", 0.0))
+			var stroke: float = float(p_entry.get("stroke", 0.07))
+			p_node.position.y = sin(crank_angle_rad + phase) * stroke
+
+	# 3.2. Articulación física de suspensiones (4 brazos + giro del cardán)
+	var rot_sign_s: float = signf(throttle) if throttle_abs > 0.05 else (1.0 if fwd_speed >= -0.1 else -1.0)
+	for s_entry in suspension_animators:
+		var s_vis: Node3D = s_entry.get("vis")
+		var wb: RigidBody3D = s_entry.get("wheel")
+		if s_vis != null and is_instance_valid(s_vis) and wb != null and is_instance_valid(wb) and chassis.is_inside_tree():
+			var cur_y: float = chassis.to_local(wb.global_position).y
+			var dy: float = cur_y - float(s_entry.get("rest_y", cur_y))
+			var outer_pz: bool = bool(s_entry.get("outer_is_pos_z", true))
+			SuspensionMeshBuilder.set_suspension_compression(s_vis, dy, true, outer_pz)
+			var cardan: Node3D = s_entry.get("cardan")
+			if cardan != null and is_instance_valid(cardan):
+				cardan.rotate_z(float(s_entry.get("speed_mult", 1.0)) * (current_rpm / 60.0) * TAU * rot_sign_s * delta)
+
+	# 3.3. Actuadores lineales de pistón (estirar / retraer con teclas mapeadas)
+	for pa in piston_actuators:
+		var pj := pa.get("joint") as Generic6DOFJoint3D
+		var phead: RigidBody3D = pa.get("head")
+		var pvis: Node3D = pa.get("vis")
+		if pj == null or not is_instance_valid(pj) or phead == null or not is_instance_valid(phead):
+			continue
+		var cmd: float = piston_override_cmd
+		if absf(cmd) < 0.01 and not control_override_active:
+			var ext_k: int = int(pa.get("extend_code", KEY_E))
+			var ret_k: int = int(pa.get("retract_code", KEY_Q))
+			if ext_k != 0 and Input.is_physical_key_pressed(ext_k):
+				cmd += 1.0
+			if ret_k != 0 and Input.is_physical_key_pressed(ret_k):
+				cmd -= 1.0
+		var max_stroke: float = float(pa.get("stroke", 0.5))
+		var spd: float = float(pa.get("speed", 1.1))
+		var tgt_ext: float = clampf(float(pa.get("target_ext", 0.0)) + cmd * spd * delta, 0.0, max_stroke)
+		pa["target_ext"] = tgt_ext
+
+		if pvis != null and pvis.is_inside_tree():
+			var bmount: RigidBody3D = pa.get("base_mount") as RigidBody3D
+			var anchor_b: RigidBody3D = pa.get("anchor") as RigidBody3D
+			if bmount != null and is_instance_valid(bmount) and bmount.is_inside_tree():
+				pvis.global_transform.basis = bmount.global_transform.basis
+			var cur_ext: float = pvis.to_local(phead.global_position).y
+			var axis_world: Vector3 = pvis.global_transform.basis.y.normalized()
+			var anchor_vel: Vector3 = anchor_b.linear_velocity if (anchor_b != null and is_instance_valid(anchor_b)) else chassis.linear_velocity
+			var rel_vel: float = (phead.linear_velocity - anchor_vel).dot(axis_world)
+			var force_limit: float = float(pa.get("force", 2000.0))
+			var pd_force: float = clampf((tgt_ext - cur_ext) * 3200.0 - rel_vel * 180.0, -force_limit, force_limit)
+			phead.apply_central_force(axis_world * pd_force)
+			if anchor_b != null and is_instance_valid(anchor_b):
+				anchor_b.apply_central_force(-axis_world * pd_force)
+			else:
+				chassis.apply_central_force(-axis_world * pd_force)
+
+			SuspensionMeshBuilder.update_telescopic_piston(pvis, clampf(cur_ext, 0.0, max_stroke), float(pa.get("base_rod_y", 0.08)))
 
 	# Evaluación de curva de motor y curva de agarre
 	var rpm_factor: float = clampf((current_rpm - 800.0) / 2400.0, 0.0, 1.0)
@@ -381,15 +543,72 @@ func _physics_process(delta: float) -> void:
 			is_driven = true
 
 		if brake:
+			var dedicated_brk: float = wheel_brake_torques[idx] if idx < wheel_brake_torques.size() else 0.0
+			if dedicated_brk > 0.0:
+				joint.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+				joint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 0.0)
+				joint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, dedicated_brk * grip_scale)
+			elif has_engine and is_driven and avg_wheel_spd > 1.5:
+				# Freno motor / caja de cambios por defecto: frena suavemente según diferencia de RPM y motor, sin bloquear a 0
+				var engine_brk: float = clampf(base_torque * 0.35 * clampf(avg_wheel_spd / 15.0, 0.0, 1.0), 0.0, 95.0)
+				joint.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+				joint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 0.0)
+				joint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, engine_brk * grip_scale)
+			else:
+				_set_motor_active(joint, false)
+		elif (throttle_abs > 0.05 or (skid_steering_enabled and absf(volante) > 0.05)) and has_engine and is_driven and not is_transmission_broken:
 			joint.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
-			joint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 0.0)
-			joint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, max_wheel_torque * 2.0 * grip_scale)
-		elif throttle_abs > 0.05 and has_engine and is_driven and surface_wheel_force > 0.01 and not is_transmission_broken:
-			joint.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
-			joint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, dynamic_target_vel)
-			joint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, surface_wheel_force)
+			var w_target: float = dynamic_target_vel
+			if skid_steering_enabled and idx < wheel_bodies.size() and is_instance_valid(wheel_bodies[idx]):
+				var w_local_x: float = chassis.to_local(wheel_bodies[idx].global_position).x if chassis.is_inside_tree() else wheel_bodies[idx].position.x
+				var diff_cmd: float = clampf(throttle + (volante * 1.1 if w_local_x < 0.0 else -volante * 1.1), -1.0, 1.0)
+				w_target = eff_max_spd * maxf(rpm_progression, 0.45) * diff_cmd
+			var w_impulse: float = maxf(surface_wheel_force, total_wheel_force * 0.5) if (skid_steering_enabled and throttle_abs <= 0.05) else surface_wheel_force
+			joint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, w_target)
+			joint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, w_impulse)
 		else:
 			_set_motor_active(joint, false)
+
+	# 4.1. Retransmisión de tracción/freno a ruedas de islas conectadas por Conector de Datos (376)
+	for rjoint in relay_traction_joints:
+		if not is_instance_valid(rjoint):
+			continue
+		if brake:
+			rjoint.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+			rjoint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 0.0)
+			rjoint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, 1200.0 * grip_scale)
+		elif throttle_abs > 0.05 and has_engine and surface_wheel_force > 0.01 and not is_transmission_broken:
+			rjoint.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)
+			rjoint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, dynamic_target_vel)
+			rjoint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, surface_wheel_force)
+		else:
+			_set_motor_active(rjoint, false)
+
+	# 4.2. Sincronizar mangueras DATA_BUS dinámicas entre islas móviles
+	for dh in dynamic_hoses:
+		var ba := dh.get("body_a") as RigidBody3D
+		var bb := dh.get("body_b") as RigidBody3D
+		var parent_n := dh.get("parent") as Node3D
+		if ba == null or bb == null or parent_n == null:
+			continue
+		if not is_instance_valid(ba) or not is_instance_valid(bb) or not is_instance_valid(parent_n):
+			continue
+		if not ba.is_inside_tree() or not bb.is_inside_tree():
+			continue
+		var wa: Vector3 = ba.global_transform * (dh.get("local_a", Vector3.ZERO) as Vector3)
+		var wb: Vector3 = bb.global_transform * (dh.get("local_b", Vector3.ZERO) as Vector3)
+		var la: Vector3 = dh.get("last_a", Vector3.INF)
+		var lb: Vector3 = dh.get("last_b", Vector3.INF)
+		if wa.distance_squared_to(la) > 0.0025 or wb.distance_squared_to(lb) > 0.0025:
+			var old_n := dh.get("node") as Node3D
+			if old_n != null and is_instance_valid(old_n):
+				old_n.queue_free()
+			var new_n := HoseMeshBuilder.build_hose_visual(wa, Vector3.UP, wb, Vector3.UP, int(dh.get("port_type", 6)))
+			new_n.name = "DataBridgeHose"
+			parent_n.add_child(new_n)
+			dh["node"] = new_n
+			dh["last_a"] = wa
+			dh["last_b"] = wb
 
 	# 5. Física de Fluidos y Aerodinámica Precalculada (Etapa 4)
 	if fluid_stats != null and is_instance_valid(chassis):

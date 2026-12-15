@@ -79,13 +79,49 @@ static func save_blueprint(bp_name: String, graph: Node) -> bool:
 		if PartData.is_wheel(cfg.part_type):
 			wheels.append(cfg)
 
-	var pt_res: PowertrainSolver.PowertrainResult = PowertrainSolver.solve(typed_configs, wheels)
+	var chain_pairs: Array = graph.chain_links if "chain_links" in graph else []
+	var pt_res: PowertrainSolver.PowertrainResult = PowertrainSolver.solve(typed_configs, wheels, chain_pairs)
+
+	var serialized_chains: Array[Dictionary] = []
+	for pair in chain_pairs:
+		if pair is Dictionary and pair.has("a") and pair.has("b"):
+			var pa: Vector3i = pair["a"]
+			var pb: Vector3i = pair["b"]
+			serialized_chains.append({ "ax": pa.x, "ay": pa.y, "az": pa.z, "bx": pb.x, "by": pb.y, "bz": pb.z })
 	var bp_string: String = graph.call("to_blueprint_string")
 	var weight: float = float(graph.get("total_weight"))
 
 	var input_wires: Array[Dictionary] = []
 	if graph.has_method("get_input_wires"):
 		input_wires = graph.call("get_input_wires")
+
+	var track_pairs: Array = graph.track_links if "track_links" in graph else []
+	var serialized_tracks: Array[Dictionary] = []
+	for tpair in track_pairs:
+		if tpair is Dictionary and tpair.has("a") and tpair.has("b"):
+			var tpa: Vector3i = tpair["a"]
+			var tpb: Vector3i = tpair["b"]
+			serialized_tracks.append({ "ax": tpa.x, "ay": tpa.y, "az": tpa.z, "bx": tpb.x, "by": tpb.y, "bz": tpb.z })
+
+	var hose_pairs: Array = graph.hose_links if "hose_links" in graph else []
+	var serialized_hoses: Array[Dictionary] = []
+	for hpair in hose_pairs:
+		if hpair is Dictionary and hpair.has("a") and hpair.has("b"):
+			var hpa: Vector3i = hpair["a"]
+			var hpb: Vector3i = hpair["b"]
+			serialized_hoses.append({
+				"ax": hpa.x, "ay": hpa.y, "az": hpa.z, "port_a": str(hpair.get("port_a", "")),
+				"bx": hpb.x, "by": hpb.y, "bz": hpb.z, "port_b": str(hpair.get("port_b", "")),
+				"port_type": int(hpair.get("port_type", 1))
+			})
+
+	var serialized_settings: Array[Dictionary] = []
+	if "part_settings" in graph:
+		for spos in graph.part_settings.keys():
+			if spos is Vector3i:
+				var sdict: Dictionary = graph.part_settings[spos].duplicate()
+				sdict["_x"] = spos.x; sdict["_y"] = spos.y; sdict["_z"] = spos.z
+				serialized_settings.append(sdict)
 
 	var data := {
 		"format_version": FORMAT_VERSION,
@@ -96,6 +132,10 @@ static func save_blueprint(bp_name: String, graph: Node) -> bool:
 		"gear_ratio": pt_res.total_ratio,
 		"powertrain_summary": pt_res.powertrain_summary,
 		"input_wires": input_wires,
+		"chain_links": serialized_chains,
+		"track_links": serialized_tracks,
+		"hose_links": serialized_hoses,
+		"part_settings": serialized_settings,
 		"blueprint_string": bp_string
 	}
 
@@ -145,6 +185,31 @@ static func load_blueprint(bp_name_or_path: String, graph: Node) -> bool:
 					var bus = graph.call("get_input_bus")
 					if bus != null:
 						bus.generate_default_wires(graph.call("get_all_configs"))
+				if dict.has("chain_links") and graph.has_method("add_chain_link"):
+					for cpair in dict["chain_links"]:
+						if cpair is Dictionary:
+							var pa := Vector3i(int(cpair.get("ax", 0)), int(cpair.get("ay", 0)), int(cpair.get("az", 0)))
+							var pb := Vector3i(int(cpair.get("bx", 0)), int(cpair.get("by", 0)), int(cpair.get("bz", 0)))
+							graph.call("add_chain_link", pa, pb)
+				if dict.has("track_links") and graph.has_method("add_track_link"):
+					for tpair in dict["track_links"]:
+						if tpair is Dictionary:
+							var tpa := Vector3i(int(tpair.get("ax", 0)), int(tpair.get("ay", 0)), int(tpair.get("az", 0)))
+							var tpb := Vector3i(int(tpair.get("bx", 0)), int(tpair.get("by", 0)), int(tpair.get("bz", 0)))
+							graph.call("add_track_link", tpa, tpb)
+				if dict.has("hose_links") and graph.has_method("add_hose_link"):
+					for hpair in dict["hose_links"]:
+						if hpair is Dictionary:
+							var hpa := Vector3i(int(hpair.get("ax", 0)), int(hpair.get("ay", 0)), int(hpair.get("az", 0)))
+							var hpb := Vector3i(int(hpair.get("bx", 0)), int(hpair.get("by", 0)), int(hpair.get("bz", 0)))
+							graph.call("add_hose_link", hpa, str(hpair.get("port_a", "")), hpb, str(hpair.get("port_b", "")), int(hpair.get("port_type", 1)))
+				if dict.has("part_settings") and graph.has_method("set_part_setting"):
+					for sdict in dict["part_settings"]:
+						if sdict is Dictionary:
+							var spos := Vector3i(int(sdict.get("_x", 0)), int(sdict.get("_y", 0)), int(sdict.get("_z", 0)))
+							for k in sdict.keys():
+								if not str(k).begins_with("_"):
+									graph.call("set_part_setting", spos, str(k), sdict[k])
 				print("[BlueprintManager] ✅ Cargado con éxito (JSON v%d): %s" % [version, path])
 			return ok
 

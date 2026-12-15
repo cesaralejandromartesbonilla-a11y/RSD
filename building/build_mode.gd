@@ -59,8 +59,17 @@ enum EditSubMode {
 	BUILD = 0,     ## Colocación estándar de piezas y borrado
 	EXTENDER = 1,  ## Herramienta Extensor: alarga ejes/vigas o escala ruedas/engranajes/motores
 	CHISEL = 2,    ## Herramienta Cincel: recorta/secciona ejes/vigas o reduce ruedas/engranajes/motores
-	WIRING = 3,    ## Herramienta Cableado: conecta/asigna bloques con el Módulo Central (Cabina)
+	WIRING = 3,      ## Herramienta Cableado: conecta/asigna bloques con el Módulo Central (Cabina)
+	CHAIN_TRACK = 4, ## Herramienta Cadena/Oruga: enlaza engranajes (cadena) o ruedas (oruga)
+	CONFIGURE = 5,   ## Herramienta Configurar Bloque: abre panel de ajustes del bloque
 }
+const ChainToolScript = preload("res://building/chain_tool.gd")
+const HoseToolScript = preload("res://building/hose_tool.gd")
+const PartConfigPanelScript = preload("res://ui/part_config_panel.gd")
+var _chain_tool = ChainToolScript.new()
+var _hose_tool = HoseToolScript.new()
+var _config_panel: CanvasLayer = null
+var _link_preview_root: Node3D = null
 var current_submode: EditSubMode = EditSubMode.BUILD
 
 # ─── Pila de Historial (Deshacer Alt+Z / Rehacer Alt+Y) ──────────────────────
@@ -489,6 +498,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 			if current_submode == EditSubMode.WIRING:
 				_apply_wiring_action(true, mb.shift_pressed)
+			elif current_submode == EditSubMode.CHAIN_TRACK:
+				_apply_chain_track_action(true)
+			elif current_submode == EditSubMode.CONFIGURE:
+				_apply_configure_action()
 			elif current_submode != EditSubMode.BUILD:
 				_apply_tool_action(current_submode == EditSubMode.EXTENDER)
 			else:
@@ -497,6 +510,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			if current_submode == EditSubMode.WIRING:
 				_apply_wiring_action(false, mb.shift_pressed)
+			elif current_submode == EditSubMode.CHAIN_TRACK:
+				_apply_chain_track_action(false)
 			elif current_submode != EditSubMode.BUILD:
 				# Clic secundario en modo herramienta: acción inversa
 				_apply_tool_action(current_submode != EditSubMode.EXTENDER)
@@ -605,6 +620,15 @@ func _process(delta: float) -> void:
 		if is_instance_valid(_tool_ghost):
 			_tool_ghost.visible = false
 		_update_wiring_mode()
+	elif current_submode == EditSubMode.CHAIN_TRACK or current_submode == EditSubMode.CONFIGURE:
+		if is_instance_valid(_ghost):
+			_ghost.visible = false
+		if is_instance_valid(_mirror_ghost):
+			_mirror_ghost.visible = false
+		if is_instance_valid(_tool_ghost):
+			_tool_ghost.visible = false
+		if is_instance_valid(_wiring_preview_mesh):
+			_wiring_preview_mesh.visible = false
 	else:
 		if is_instance_valid(_ghost):
 			_ghost.visible = false
@@ -648,6 +672,11 @@ func toggle_mirror_mode() -> bool:
 	set_mirror_mode(not mirror_mode_active)
 	return mirror_mode_active
 
+func cycle_direction() -> void:
+	selected_direction = (selected_direction + 1) % 6
+	_update_ghost()
+	direction_changed.emit(selected_direction)
+
 func set_mirror_mode(active: bool) -> void:
 	mirror_mode_active = active
 	if is_instance_valid(_mirror_plane_visual):
@@ -677,7 +706,8 @@ func _trigger_tool_hotbar_slot(slot_idx: int) -> void:
 		4: toggle_mirror_mode()
 		5: toggle_wind_tunnel()
 		6: focus_camera_on_vehicle()
-		7: open_catalog_requested.emit()
+		7: set_submode(EditSubMode.CHAIN_TRACK)
+		8: set_submode(EditSubMode.CONFIGURE)
 
 # ─── Cámara orbital ────────────────────────────────────────────────────────────
 func _apply_camera() -> void:
@@ -1160,12 +1190,56 @@ func set_submode(mode: EditSubMode) -> void:
 		EditSubMode.EXTENDER: mode_name = "Extensor"
 		EditSubMode.CHISEL: mode_name = "Cincel"
 		EditSubMode.WIRING: mode_name = "Cablear"
+		EditSubMode.CHAIN_TRACK: mode_name = "Cadena / Oruga"
+		EditSubMode.CONFIGURE: mode_name = "Configurar Bloque"
 	if current_submode == EditSubMode.WIRING:
 		_refresh_wiring_visuals()
 	else:
 		_clear_wiring_visuals()
+	if current_submode != EditSubMode.CHAIN_TRACK:
+		_chain_tool.reset()
+	if current_submode != EditSubMode.CONFIGURE and _config_panel != null and is_instance_valid(_config_panel):
+		_config_panel.call("close")
 	submode_changed.emit(int(current_submode), mode_name)
 	history_action.emit("Modo: " + mode_name)
+
+func _apply_configure_action() -> void:
+	var hovered: PartConfig = _get_hovered_part()
+	if hovered == null:
+		return
+	if _config_panel == null or not is_instance_valid(_config_panel):
+		_config_panel = PartConfigPanelScript.new()
+		add_child(_config_panel)
+	_config_panel.call("open_for_part", VehicleGraph, hovered)
+
+func _apply_chain_track_action(is_add: bool) -> void:
+	var hovered: PartConfig = _get_hovered_part()
+	if hovered == null:
+		_chain_tool.reset()
+		return
+	if not is_add:
+		_chain_tool.reset()
+		_hose_tool.reset()
+		if VehicleGraph != null and VehicleGraph.has_method("remove_chain_links_at"):
+			VehicleGraph.call("remove_chain_links_at", hovered.position)
+			history_action.emit("⛓️ Enlaces de cadena/oruga/manguera eliminados")
+			_refresh_link_preview()
+		return
+	var res: Dictionary
+	if PartData.is_gear(hovered.part_type) or PartData.is_wheel(hovered.part_type) or _chain_tool.has_pending:
+		res = _chain_tool.handle_part_click(VehicleGraph, hovered)
+	else:
+		res = _hose_tool.handle_part_click(VehicleGraph, hovered)
+	history_action.emit(str(res.get("message", "")))
+	_refresh_link_preview()
+
+func _refresh_link_preview() -> void:
+	if _link_preview_root == null or not is_instance_valid(_link_preview_root):
+		_link_preview_root = Node3D.new()
+		_link_preview_root.name = "ChainTrackPreviewRoot"
+		add_child(_link_preview_root)
+	ChainToolScript.rebuild_preview_visuals(_link_preview_root, VehicleGraph, micro_cell_size)
+	HoseToolScript.rebuild_hose_previews(_link_preview_root, VehicleGraph, micro_cell_size)
 
 func cycle_submode() -> void:
 	var next_mode: int = (int(current_submode) + 1) % 4
@@ -1313,14 +1387,22 @@ func _apply_wiring_action(is_left: bool, is_shift: bool) -> void:
 		history_action.emit("🕹️ Cabina reasignada a: %s en %s" % [p_name, hovered.position])
 		return
 
-	# Clic derecho: Desconectar todos los cables del bloque seleccionado
+	# Clic derecho: Desconectar cables y tuberías del bloque seleccionado
 	if not is_left:
-		if bus.has_wire_for_port(hovered.position, "steer") or bus.has_wire_for_port(hovered.position, "throttle"):
+		_hose_tool.reset()
+		var removed_any := false
+		if bus.has_wire_for_port(hovered.position, "steer") or bus.has_wire_for_port(hovered.position, "throttle") or bus.has_wire_for_port(hovered.position, "brake"):
 			push_undo_state()
 			bus.remove_wires_for_target(hovered.position)
 			_refresh_wiring_visuals()
+			removed_any = true
+		if VehicleGraph.has_method("remove_chain_links_at"):
+			VehicleGraph.call("remove_chain_links_at", hovered.position)
+			_refresh_link_preview()
+			removed_any = true
+		if removed_any:
 			var p_name: String = PartData.get_part_name(hovered.part_type)
-			history_action.emit("✂️ Cables desconectados de: %s" % p_name)
+			history_action.emit("✂️ Cables/tuberías desconectados de: %s" % p_name)
 		return
 
 	# Clic izquierdo en Ruedas: Ciclo de dirección (Normal -> Invertida -> Desconectado -> Normal)
@@ -1353,7 +1435,27 @@ func _apply_wiring_action(is_left: bool, is_shift: bool) -> void:
 		_refresh_wiring_visuals()
 		return
 
-	# Clic izquierdo en otros bloques: información
+	# Clic izquierdo en Frenos: Toggle de freno [Espacio] (Conectado <-> Desconectado)
+	if PartData.is_brake(hovered.part_type):
+		push_undo_state()
+		var existing_b: InputSystem.InputWire = bus.get_wire_for_port(hovered.position, "brake")
+		if existing_b == null:
+			bus.add_wire(InputSystem.InputWire.new("brake", hovered.position, "brake", false, 1.0))
+			history_action.emit("🛑 Freno [Espacio] conectado")
+		else:
+			bus.remove_wire(hovered.position, "brake")
+			history_action.emit("⚪ Freno desconectado")
+		_refresh_wiring_visuals()
+		return
+
+	# Clic izquierdo en otros bloques: si tiene puerto auxiliar, conectar tubería/manguera con Cablear
+	var port_check := _hose_tool._pick_aux_port(hovered, VehicleGraph)
+	if port_check != null:
+		var h_res: Dictionary = _hose_tool.handle_part_click(VehicleGraph, hovered)
+		history_action.emit(str(h_res.get("message", "")))
+		_refresh_link_preview()
+		return
+
 	var info_name: String = PartData.get_part_name(hovered.part_type)
 	history_action.emit("ℹ️ Bloque: %s [Shift+Clic para designar Cabina]" % info_name)
 
