@@ -149,6 +149,11 @@ func _toggle_vehicle_checks() -> void:
 
 func _toggle_shortcuts() -> void:
 	if _shortcuts_dialog != null:
+		var ctx: String = "drive" if _state == GameState.DRIVE else (
+			str(_hud.call("get_active_tool_context")) if (_hud != null and _hud.has_method("get_active_tool_context")) else "build"
+		)
+		if _shortcuts_dialog.has_method("set_context"):
+			_shortcuts_dialog.call("set_context", ctx)
 		_shortcuts_dialog.toggle_dialog()
 
 func _setup_mode_switch_menu() -> void:
@@ -156,6 +161,16 @@ func _setup_mode_switch_menu() -> void:
 	_mode_switch_menu.name = "ModeSwitchMenu"
 	add_child(_mode_switch_menu)
 	_mode_switch_menu.mode_selected.connect(_on_mode_switch_requested)
+	if _mode_switch_menu.has_signal("fuel_consumption_toggled"):
+		_mode_switch_menu.fuel_consumption_toggled.connect(func(enabled: bool) -> void:
+			var vg := get_node_or_null("/root/VehicleGraph")
+			if vg != null and "fuel_consumption_enabled" in vg:
+				vg.set("fuel_consumption_enabled", enabled)
+			if _vehicle_spawner != null and _vehicle_spawner.get("drive_controller") != null:
+				var dc = _vehicle_spawner.get("drive_controller")
+				if dc != null and "fuel_consumption_enabled" in dc:
+					dc.set("fuel_consumption_enabled", enabled)
+		)
 
 func _setup_terrain_build_mode() -> void:
 	_world_container = Node3D.new()
@@ -321,6 +336,11 @@ func _connect_signals() -> void:
 		_hud.mirror_toggled.connect(func():
 			if _build_mode and _build_mode.has_method("toggle_mirror_mode"):
 				_build_mode.call("toggle_mirror_mode")
+		)
+	if _hud and _hud.has_signal("rotate_requested"):
+		_hud.rotate_requested.connect(func():
+			if _build_mode and _build_mode.has_method("cycle_direction"):
+				_build_mode.call("cycle_direction")
 		)
 	if _hud and _hud.has_signal("hotbar_mode_toggled"):
 		_hud.hotbar_mode_toggled.connect(func():

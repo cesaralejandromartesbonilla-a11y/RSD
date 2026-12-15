@@ -15,6 +15,9 @@ class_name PowertrainSolver
 extends RefCounted
 
 const GearsAnalyzer = preload("res://core/gears_analyzer.gd")
+const PartPortSpec = preload("res://core/part_port_spec.gd")
+const ModularEngineSolver = preload("res://core/modular_engine_solver.gd")
+const ChainLinkSolver = preload("res://core/chain_link_solver.gd")
 
 ## Resultado del análisis del tren motriz
 class PowertrainResult:
@@ -30,34 +33,58 @@ class PowertrainResult:
 	var gear_torques: Dictionary = {}          ## PartConfig -> float (Nm transferidos por cada engranaje)
 	var overstressed_gears: Array[PartConfig] = [] ## Engranajes que superan su límite de par de ruptura
 	var is_overstressed: bool = false          ## true si algún engranaje sufre fatiga/rotura por sobrecarga
+	var dominant_motor_family: int = 0         ## PartPortSpec.MotorFamily dominante del tren motriz
+	var modular_assemblies: Array = []         ## Array[ModularEngineSolver.EngineAssembly] activos
+	var modular_inertia_rate: float = 0.0      ## >0 si hay motor modular activo
+	var chain_links: Array = []                ## Array[ChainLinkSolver.ChainLink] resueltos
 
 ## Resuelve el tren motriz de una lista de piezas del vehículo.
-static func solve(all_configs: Array[PartConfig], wheel_configs: Array[PartConfig]) -> PowertrainResult:
+static func solve(all_configs: Array[PartConfig], wheel_configs: Array[PartConfig], explicit_chain_links: Array = []) -> PowertrainResult:
 	var result := PowertrainResult.new()
+	result.chain_links = ChainLinkSolver.resolve_links(all_configs, explicit_chain_links)
 
 	var motors: Array[PartConfig] = []
 	var gears: Array[PartConfig] = []
 	var axles: Array[PartConfig] = []
 
 	var base_motor_torque: float = 0.0
+	var max_single_torque: float = -1.0
 
 	for c in all_configs:
 		var pt := c.part_type
 		if PartData.is_motor(pt):
 			motors.append(c)
-			base_motor_torque += PartData.get_props(pt).torque_output
+			var t_out: float = PartData.get_props(pt).torque_output
+			base_motor_torque += t_out
+			if t_out > max_single_torque:
+				max_single_torque = t_out
+				result.dominant_motor_family = PartPortSpec.get_motor_family(pt)
 		elif PartData.is_gear(pt):
 			gears.append(c)
-		elif PartData.is_axle(pt):
+		elif PartData.is_axle(pt) or PartData.is_suspension(pt):
 			axles.append(c)
 
-	result.has_engine = not motors.is_empty()
+	var mod_assemblies := ModularEngineSolver.solve_assemblies(all_configs)
+	var crank_sources: Array[PartConfig] = []
+	for asm in mod_assemblies:
+		if asm.torque_output > 0.0:
+			base_motor_torque += asm.torque_output
+			result.modular_assemblies.append(asm)
+			result.modular_inertia_rate = asm.inertia_rate
+			if asm.torque_output > max_single_torque:
+				max_single_torque = asm.torque_output
+				result.dominant_motor_family = PartPortSpec.MotorFamily.V_ENGINE if asm.layout == ModularEngineSolver.EngineLayout.V_ANGLE else PartPortSpec.MotorFamily.COMBUSTION
+			for cr in asm.crankcases:
+				crank_sources.append(cr)
+				result.gear_speeds[cr] = 1.0
+
+	result.has_engine = (not motors.is_empty()) or (not result.modular_assemblies.is_empty())
 
 	if not result.has_engine:
 		result.total_ratio = 1.0
 		result.total_torque = 0.0
 		result.max_wheel_speed = 0.0
-		result.powertrain_summary = "⚠️ Sin motor"
+		result.powertrain_summary = mod_assemblies[0].summary if not mod_assemblies.is_empty() else "⚠️ Sin motor"
 		return result
 
 	# Propagación de rotación y relaciones de engranajes (BFS desde ejes de salida de motores)
@@ -65,8 +92,11 @@ static func solve(all_configs: Array[PartConfig], wheel_configs: Array[PartConfi
 	var states: Dictionary = {}
 	var queue: Array[PartConfig] = []
 
-	# 1. Semillas: Piezas acopladas mecánicamente al eje de salida de cada motor
-	for m in motors:
+	# 1. Semillas: Piezas acopladas mecánicamente al eje de salida de cada motor o cárter modular
+	var all_sources: Array[PartConfig] = []
+	all_sources.append_array(motors)
+	all_sources.append_array(crank_sources)
+	for m in all_sources:
 		for g in gears:
 			if _is_motor_connected(m, g):
 				states[g] = { "speed": 1.0, "ratio": 1.0 }
@@ -114,8 +144,24 @@ static func solve(all_configs: Array[PartConfig], wheel_configs: Array[PartConfi
 					states[a] = { "speed": curr_speed, "ratio": curr_ratio }
 					queue.append(a)
 
-		elif PartData.is_axle(curr.part_type):
-			# Eje transmite rotación 1:1 a engranajes o ejes en su misma línea
+			# C) Piñones enlazados por cadena (mismo sentido de giro +)
+			for link in result.chain_links:
+				var partner: PartConfig = null
+				var step_ratio: float = link.ratio
+				if link.sprocket_a == curr:
+					partner = link.sprocket_b
+				elif link.sprocket_b == curr:
+					partner = link.sprocket_a
+					step_ratio = 1.0 / maxf(0.01, link.ratio)
+				if partner != null and not visited.has(partner) and not states.has(partner):
+					states[partner] = { "speed": curr_speed / step_ratio, "ratio": curr_ratio * step_ratio }
+					queue.append(partner)
+					result.meshed_gear_count += 1
+
+		elif PartData.is_axle(curr.part_type) or PartData.is_suspension(curr.part_type):
+			# Eje o cardán de suspensión transmite rotación 1:1 a engranajes o ejes en su misma línea
+			if PartData.is_suspension(curr.part_type):
+				result.gear_speeds[curr] = curr_speed
 			for g in gears:
 				if visited.has(g):
 					continue
@@ -278,14 +324,14 @@ static func _is_wheel_connected_to_driving_part(wheel: PartConfig, part: PartCon
 	var w_axis := GearsAnalyzer._direction_to_vec(wheel.direction)
 	var diff := Vector3(part.position - wheel.position)
 
-	# 1. Caso Eje de transmisión:
-	# El eje DEBE ser colineal con el eje de rotación de la rueda y alojarse en su buje central
-	if PartData.is_axle(part.part_type):
+	# 1. Caso Eje de transmisión o Cardán de Suspensión:
+	# El eje/cardán DEBE ser colineal con el eje de rotación de la rueda y alojarse en su buje central
+	if PartData.is_axle(part.part_type) or PartData.is_suspension(part.part_type):
 		if not GearsAnalyzer._same_axis(wheel.direction, part.direction):
 			return false
 		if GearsAnalyzer._perp_distance(diff, w_axis) != 0:
 			return false
-		var axle_len: int = maxi(1, part.length_in_voxels)
+		var axle_len: int = maxi(3 if PartData.is_suspension(part.part_type) else 1, part.length_in_voxels)
 		var half_len: int = axle_len / 2
 		var dist_along: float = absf(diff.dot(w_axis))
 		return dist_along <= float(half_len + PartData.SUBDIVISIONS)
@@ -317,7 +363,9 @@ static func _is_motor_connected(motor: PartConfig, target: PartConfig) -> bool:
 	if perp_dist != 0:
 		return false
 	var along: float = delta.dot(m_axis_vec)
-	# El eje de salida del motor conecta en la misma celda o en la celda adyacente hacia adelante (en micro-voxeles)
+	# El eje de salida del motor conecta hacia adelante (+3.5), y por túnel pasante a suspensiones en ambos lados (±3.5)
+	if PartData.is_suspension(target.part_type):
+		return absf(along) <= 3.5
 	return along >= -0.5 and along <= 3.5
 
 ## Verifica si dos piezas comparten el mismo eje de rotación y son contiguas o concéntricas a lo largo del mismo.

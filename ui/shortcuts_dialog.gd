@@ -8,6 +8,10 @@ extends CanvasLayer
 signal dialog_closed()
 
 var _panel: PanelContainer
+var _simple_container: VBoxContainer
+var _full_container: HBoxContainer
+var _chk_full: CheckBox
+var _current_ctx: String = "build"
 
 func _ready() -> void:
 	layer = 25
@@ -46,11 +50,11 @@ func _build_ui() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_panel.custom_minimum_size = Vector2(680, 420)
-	_panel.offset_left = -340.0
-	_panel.offset_top = -210.0
-	_panel.offset_right = 340.0
-	_panel.offset_bottom = 210.0
+	_panel.custom_minimum_size = Vector2(460, 270)
+	_panel.offset_left = -230.0
+	_panel.offset_top = -135.0
+	_panel.offset_right = 230.0
+	_panel.offset_bottom = 135.0
 
 	var style_p := StyleBoxFlat.new()
 	style_p.bg_color = Color(0.07, 0.08, 0.11, 0.97)
@@ -87,6 +91,13 @@ func _build_ui() -> void:
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(sp)
 
+	_chk_full = CheckBox.new()
+	_chk_full.text = "F1 completo"
+	_chk_full.focus_mode = Control.FOCUS_NONE
+	_chk_full.button_pressed = false
+	_chk_full.toggled.connect(_on_full_toggled)
+	header.add_child(_chk_full)
+
 	var close_btn := Button.new()
 	close_btn.text = "✖ [F1 / Esc]"
 	close_btn.custom_minimum_size = Vector2(85, 26)
@@ -96,8 +107,17 @@ func _build_ui() -> void:
 
 	main_vbox.add_child(HSeparator.new())
 
-	# ── 3 Columnas de Atajos ──────────────────────────────────────────────────
+	# ── Vista Simple Contextual (por defecto) ─────────────────────────────────
+	_simple_container = VBoxContainer.new()
+	_simple_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_simple_container.add_theme_constant_override("separation", 6)
+	main_vbox.add_child(_simple_container)
+	_rebuild_simple_context()
+
+	# ── Vista Completa (3 Columnas, activada con checkbox) ────────────────────
 	var cols_hbox := HBoxContainer.new()
+	cols_hbox.visible = false
+	_full_container = cols_hbox
 	cols_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cols_hbox.add_theme_constant_override("separation", 20)
 	main_vbox.add_child(cols_hbox)
@@ -161,6 +181,68 @@ func _build_ui() -> void:
 	footer.add_theme_color_override("font_color", Color(0.5, 0.55, 0.6))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	main_vbox.add_child(footer)
+
+func set_context(ctx: String) -> void:
+	_current_ctx = ctx
+	_rebuild_simple_context()
+
+func _rebuild_simple_context() -> void:
+	if _simple_container == null:
+		return
+	for ch in _simple_container.get_children():
+		ch.queue_free()
+	match _current_ctx:
+		"mold":
+			_add_section_header(_simple_container, "📐 HERRAMIENTA: MOLDEAR", Color(0.25, 0.90, 0.50))
+			_add_shortcut_entry(_simple_container, "🟢 Extensor (Clic Izq)", "Alargar eje / aumentar pieza")
+			_add_shortcut_entry(_simple_container, "🟠 Cincel (Clic Der)", "Recortar / reducir pieza")
+			_add_shortcut_entry(_simple_container, "M / 🪞 Espejo", "Activar simetría bilateral X=0")
+			_add_shortcut_entry(_simple_container, "R / 🔄 Rotar", "Cambiar orientación de pieza")
+			_add_shortcut_entry(_simple_container, "Alt + Z / Y", "Deshacer / Rehacer cambios")
+		"link":
+			_add_section_header(_simple_container, "🔗 HERRAMIENTA: ENLAZAR / CONFIG", Color(0.20, 0.85, 0.95))
+			_add_shortcut_entry(_simple_container, "🔌 Cablear", "Conectar mangueras (fluido/bus) o mandos")
+			_add_shortcut_entry(_simple_container, "⛓️ Cadena / Oruga", "Enlazar piñones o ruedas de oruga")
+			_add_shortcut_entry(_simple_container, "⚙️ Config [C]", "Ajustar pistones, suspensión y tanque")
+			_add_shortcut_entry(_simple_container, "Shift + Clic", "Designar Módulo Central (Cabina)")
+		"inspect":
+			_add_section_header(_simple_container, "🔬 HERRAMIENTA: INSPECCIÓN", Color(0.45, 0.70, 0.95))
+			_add_shortcut_entry(_simple_container, "🌬️ Viento [V]", "Túnel de viento y estelas 3D")
+			_add_shortcut_entry(_simple_container, "🎯 Centrar [F]", "Enfocar cámara en el vehículo")
+			_add_shortcut_entry(_simple_container, "🔧 Chequeos [X]", "Inspeccionar peso, ejes y transmisión")
+			_add_shortcut_entry(_simple_container, "WASD / Flechas", "Mover cámara por el taller")
+		"drive":
+			_add_section_header(_simple_container, "🏁 MODO CONDUCIR", Color(0.45, 0.95, 0.65))
+			_add_shortcut_entry(_simple_container, "WASD / Flechas", "Acelerar, frenar y girar")
+			_add_shortcut_entry(_simple_container, "Espacio (mantener)", "Freno de servicio / mano")
+			_add_shortcut_entry(_simple_container, "Teclas Configuradas", "Activar pistones (por defecto Q / E)")
+			_add_shortcut_entry(_simple_container, "Space / F5", "Volver al Taller o Terreno")
+		_:
+			_add_section_header(_simple_container, "🔨 HERRAMIENTA: CONSTRUIR", Color(0.35, 0.85, 1.0))
+			_add_shortcut_entry(_simple_container, "Clic Izq / Der", "Colocar / Borrar bloque")
+			_add_shortcut_entry(_simple_container, "R / Q", "Rotar dirección / giro 90° (mantener R = radial)")
+			_add_shortcut_entry(_simple_container, "Tab / 2× Construir", "Abrir Catálogo completo")
+			_add_shortcut_entry(_simple_container, "Botón Bloque ▾", "Elegir entre los últimos 9 bloques")
+			_add_shortcut_entry(_simple_container, "Ctrl+S / Space", "Guardar plano / Probar vehículo")
+
+func _on_full_toggled(enabled: bool) -> void:
+	if _simple_container != null:
+		_simple_container.visible = not enabled
+	if _full_container != null:
+		_full_container.visible = enabled
+	if _panel != null:
+		if enabled:
+			_panel.custom_minimum_size = Vector2(680, 420)
+			_panel.offset_left = -340.0
+			_panel.offset_top = -210.0
+			_panel.offset_right = 340.0
+			_panel.offset_bottom = 210.0
+		else:
+			_panel.custom_minimum_size = Vector2(460, 270)
+			_panel.offset_left = -230.0
+			_panel.offset_top = -135.0
+			_panel.offset_right = 230.0
+			_panel.offset_bottom = 135.0
 
 func _add_section_header(container: Control, text: String, col: Color) -> void:
 	var l := Label.new()

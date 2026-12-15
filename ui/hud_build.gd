@@ -18,6 +18,7 @@ signal redo_requested()
 signal wind_tunnel_toggled()
 signal hotbar_mode_toggled()
 signal mirror_toggled()
+signal rotate_requested()
 signal focus_requested()
 signal tool_slot_selected(idx: int)
 signal vehicle_checks_requested()
@@ -47,18 +48,27 @@ const HOTBAR_CONFIG: Array[Dictionary] = [
 
 # Hotbar herramientas de edición (Modo 1: Herramientas)
 const TOOLS_CONFIG: Array[Dictionary] = [
-	{ "key": "1", "action": 0, "label": "🔨 Construir", "color": Color(0.20, 0.45, 0.85) },
-	{ "key": "2", "action": 1, "label": "🟢 Extensor",  "color": Color(0.15, 0.70, 0.35) },
-	{ "key": "3", "action": 2, "label": "🟠 Cincel",    "color": Color(0.85, 0.45, 0.15) },
-	{ "key": "4", "action": 3, "label": "🔌 Cablear",   "color": Color(0.15, 0.75, 0.85) },
-	{ "key": "5", "action": 4, "label": "🪞 Espejo [M]","color": Color(0.40, 0.80, 0.90) },
-	{ "key": "6", "action": 5, "label": "🌬️ Viento [V]","color": Color(0.30, 0.70, 0.80) },
-	{ "key": "7", "action": 6, "label": "🎯 Centrar [F]","color": Color(0.70, 0.70, 0.20) },
-	{ "key": "8", "action": 7, "label": "📚 Catálogo",  "color": Color(0.40, 0.50, 0.80) },
+	{ "key": "1", "action": 0, "label": "🔨 Construir",       "color": Color(0.20, 0.45, 0.85) },
+	{ "key": "2", "action": 1, "label": "📐 Moldear",         "color": Color(0.15, 0.70, 0.35) },
+	{ "key": "3", "action": 3, "label": "🔗 Enlazar / Config","color": Color(0.15, 0.75, 0.85) },
+	{ "key": "4", "action": 5, "label": "🔬 Inspección",      "color": Color(0.45, 0.65, 0.90) },
 ]
 
 # ─── Nodos internos ────────────────────────────────────────────────────────────
 var _bar_root: Control
+var _top_right_bar: HBoxContainer
+var _selected_piece_btn: Button
+var _recent_parts_panel: PanelContainer
+var _recent_parts_grid: GridContainer
+var _recent_parts: Array[int] = [1]
+var _link_tools_panel: PanelContainer
+var _link_tool_buttons: Dictionary = {}
+var _mold_tools_panel: PanelContainer
+var _mold_tool_buttons: Dictionary = {}
+var _mold_mirror_btn: Button
+var _inspect_tools_panel: PanelContainer
+var _inspect_bar_open: bool = false
+var _drive_telemetry_panel: PanelContainer
 var _slider_wrapper: Control
 var _slider_content: VBoxContainer
 var _hotbar_container: HBoxContainer
@@ -114,15 +124,15 @@ func _build_ui() -> void:
 
 	_bar_root = Control.new()
 	_bar_root.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_bar_root.custom_minimum_size = Vector2(0, 92)
-	_bar_root.offset_top    = -92.0
+	_bar_root.custom_minimum_size = Vector2(0, 46)
+	_bar_root.offset_top    = -46.0
 	_bar_root.offset_bottom = 0.0
 	_bar_root.focus_mode = Control.FOCUS_NONE
 	add_child(_bar_root)
 
 	# Fondo semitransparente con borde superior sutil
 	var bg := ColorRect.new()
-	bg.color = Color(0.06, 0.07, 0.10, 0.92)
+	bg.color = Color(0.06, 0.07, 0.10, 0.90)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bar_root.add_child(bg)
 
@@ -130,9 +140,9 @@ func _build_ui() -> void:
 	main_vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
 	main_vbox.offset_left   = 14.0
 	main_vbox.offset_right  = -14.0
-	main_vbox.offset_top    = 6.0
-	main_vbox.offset_bottom = -6.0
-	main_vbox.add_theme_constant_override("separation", 6)
+	main_vbox.offset_top    = 7.0
+	main_vbox.offset_bottom = -7.0
+	main_vbox.add_theme_constant_override("separation", 0)
 	_bar_root.add_child(main_vbox)
 
 	# ── Fila Superior: Hotbar Deslizante (Modo Dual: Piezas vs Herramientas) ───
@@ -147,124 +157,59 @@ func _build_ui() -> void:
 	_slider_content.add_theme_constant_override("separation", 4)
 	_slider_wrapper.add_child(_slider_content)
 
-	# ── Fila 0: Hotbar de Piezas (1..8) ───────────────────────────────────────
+	# ── Fila única de Herramientas (sin atajos de bloques comunes, estilo HudTerrainBuild) ──
 	_hotbar_container = HBoxContainer.new()
-	_hotbar_container.custom_minimum_size = Vector2(0, 30)
-	_hotbar_container.add_theme_constant_override("separation", 6)
+	_hotbar_container.visible = false
 	_slider_content.add_child(_hotbar_container)
 
 	_mode_toggle_btn = Button.new()
-	_mode_toggle_btn.text = "🔄 [G] 📦 Piezas"
-	_mode_toggle_btn.custom_minimum_size = Vector2(115, 30)
-	_mode_toggle_btn.add_theme_font_size_override("font_size", 11)
-	_mode_toggle_btn.focus_mode = Control.FOCUS_NONE
-	var style_mbtn := StyleBoxFlat.new()
-	style_mbtn.bg_color = Color(0.18, 0.22, 0.32, 0.90)
-	style_mbtn.border_color = Color(0.4, 0.6, 0.95)
-	style_mbtn.set_border_width_all(1)
-	style_mbtn.set_corner_radius_all(4)
-	_mode_toggle_btn.add_theme_stylebox_override("normal", style_mbtn)
-	_mode_toggle_btn.pressed.connect(func(): toggle_hotbar_mode())
-	_hotbar_container.add_child(_mode_toggle_btn)
+	_mode_toggle_btn.visible = false
 
-	for i in HOTBAR_CONFIG.size():
-		var data: Dictionary = HOTBAR_CONFIG[i]
-		var btn := Button.new()
-		btn.text = "[%s] %s" % [data["key"], data["label"]]
-		btn.custom_minimum_size = Vector2(98, 30)
-		btn.add_theme_font_size_override("font_size", 11)
-		btn.focus_mode = Control.FOCUS_NONE
+	# ── Esquina Superior Derecha: Catálogo [Tab] y Atajos [F1] ─────────────────
+	_top_right_bar = HBoxContainer.new()
+	_top_right_bar.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_top_right_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_top_right_bar.offset_top = 12.0
+	_top_right_bar.offset_right = -14.0
+	_top_right_bar.offset_bottom = 44.0
+	_top_right_bar.add_theme_constant_override("separation", 6)
+	add_child(_top_right_bar)
 
-		var ptype: int = data["type"]
-		var cat: int = PartData.get_props(ptype).category
-		var cat_col: Color = CAT_COLORS.get(cat, CAT_COLORS[255])
-
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color(0.12, 0.14, 0.18, 0.85)
-		style.border_color = cat_col.darkened(0.3)
-		style.set_border_width_all(1)
-		style.set_corner_radius_all(4)
-		btn.add_theme_stylebox_override("normal", style)
-
-		var style_hover := StyleBoxFlat.new()
-		style_hover.bg_color = cat_col.darkened(0.5)
-		style_hover.border_color = cat_col
-		style_hover.set_border_width_all(2)
-		style_hover.set_corner_radius_all(4)
-		btn.add_theme_stylebox_override("hover", style_hover)
-
-		var idx_cap := i
-		btn.pressed.connect(func():
-			select_hotbar_slot(idx_cap)
-			hotbar_selected.emit(data["type"])
-		)
-
-		_hotbar_container.add_child(btn)
-		_hotbar_buttons.append(btn)
-
-	# Botón adicional para abrir Catálogo completo
 	var cat_btn := Button.new()
 	cat_btn.text = "📚 Catálogo [Tab]"
-	cat_btn.custom_minimum_size = Vector2(110, 30)
+	cat_btn.custom_minimum_size = Vector2(115, 30)
 	cat_btn.add_theme_font_size_override("font_size", 11)
 	cat_btn.focus_mode = Control.FOCUS_NONE
 	var style_cat := StyleBoxFlat.new()
-	style_cat.bg_color = Color(0.20, 0.22, 0.30, 0.8)
+	style_cat.bg_color = Color(0.16, 0.20, 0.30, 0.90)
 	style_cat.border_color = Color(0.4, 0.6, 0.9)
 	style_cat.set_border_width_all(1)
-	style_cat.set_corner_radius_all(4)
+	style_cat.set_corner_radius_all(6)
 	cat_btn.add_theme_stylebox_override("normal", style_cat)
 	cat_btn.pressed.connect(func(): open_catalog_requested.emit())
-	_hotbar_container.add_child(cat_btn)
+	_top_right_bar.add_child(cat_btn)
 
-	# Botones de Guardar y Cargar Planos (Ctrl+S / Ctrl+L)
-	var save_btn := Button.new()
-	save_btn.text = "💾 Guardar"
-	save_btn.custom_minimum_size = Vector2(85, 30)
-	save_btn.add_theme_font_size_override("font_size", 11)
-	save_btn.focus_mode = Control.FOCUS_NONE
-	var style_s := StyleBoxFlat.new()
-	style_s.bg_color = Color(0.15, 0.30, 0.22, 0.85)
-	style_s.border_color = Color(0.35, 0.80, 0.45)
-	style_s.set_border_width_all(1)
-	style_s.set_corner_radius_all(4)
-	save_btn.add_theme_stylebox_override("normal", style_s)
-	save_btn.pressed.connect(func(): open_save_requested.emit())
-	_hotbar_container.add_child(save_btn)
+	var btn_shortcuts := Button.new()
+	btn_shortcuts.text = "⌨️ [F1] Atajos"
+	btn_shortcuts.custom_minimum_size = Vector2(102, 30)
+	btn_shortcuts.add_theme_font_size_override("font_size", 11)
+	btn_shortcuts.focus_mode = Control.FOCUS_NONE
+	var style_sc := StyleBoxFlat.new()
+	style_sc.bg_color = Color(0.14, 0.20, 0.18, 0.90)
+	style_sc.border_color = Color(0.35, 0.85, 0.55)
+	style_sc.set_border_width_all(1)
+	style_sc.set_corner_radius_all(6)
+	btn_shortcuts.add_theme_stylebox_override("normal", style_sc)
+	btn_shortcuts.pressed.connect(func(): shortcuts_requested.emit())
+	_top_right_bar.add_child(btn_shortcuts)
 
-	var load_btn := Button.new()
-	load_btn.text = "📂 Planos"
-	load_btn.custom_minimum_size = Vector2(85, 30)
-	load_btn.add_theme_font_size_override("font_size", 11)
-	load_btn.focus_mode = Control.FOCUS_NONE
-	var style_l := StyleBoxFlat.new()
-	style_l.bg_color = Color(0.25, 0.25, 0.15, 0.85)
-	style_l.border_color = Color(0.85, 0.75, 0.25)
-	style_l.set_border_width_all(1)
-	style_l.set_corner_radius_all(4)
-	load_btn.add_theme_stylebox_override("normal", style_l)
-	load_btn.pressed.connect(func(): open_load_requested.emit())
-	_hotbar_container.add_child(load_btn)
-
-	# ── Fila 1: Hotbar de Herramientas (1..8) ──────────────────────────────────
+	# ── Fila de Herramientas en barra inferior (centrada) ─────────────────────
 	_tools_container = HBoxContainer.new()
 	_tools_container.custom_minimum_size = Vector2(0, 30)
+	_tools_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tools_container.alignment = BoxContainer.ALIGNMENT_CENTER
 	_tools_container.add_theme_constant_override("separation", 6)
 	_slider_content.add_child(_tools_container)
-
-	var mode_toggle_tools := Button.new()
-	mode_toggle_tools.text = "🔄 [G] 🛠️ Herramientas"
-	mode_toggle_tools.custom_minimum_size = Vector2(115, 30)
-	mode_toggle_tools.add_theme_font_size_override("font_size", 11)
-	mode_toggle_tools.focus_mode = Control.FOCUS_NONE
-	var style_mt_tools := StyleBoxFlat.new()
-	style_mt_tools.bg_color = Color(0.30, 0.20, 0.15, 0.90)
-	style_mt_tools.border_color = Color(0.95, 0.60, 0.20)
-	style_mt_tools.set_border_width_all(1)
-	style_mt_tools.set_corner_radius_all(4)
-	mode_toggle_tools.add_theme_stylebox_override("normal", style_mt_tools)
-	mode_toggle_tools.pressed.connect(func(): toggle_hotbar_mode())
-	_tools_container.add_child(mode_toggle_tools)
 
 	for i in TOOLS_CONFIG.size():
 		var data: Dictionary = TOOLS_CONFIG[i]
@@ -305,72 +250,237 @@ func _build_ui() -> void:
 	btn_redo_t.pressed.connect(func(): redo_requested.emit())
 	_tools_container.add_child(btn_redo_t)
 
-	# ── Fila Inferior: Orientación, Chequeos [X], Atajos [F1] y Feedback ──────
-	var info_hbox := HBoxContainer.new()
-	info_hbox.add_theme_constant_override("separation", 14)
-	main_vbox.add_child(info_hbox)
+	# ── Recuadro centrado sobre la barra: Bloque seleccionado (solo en Construir) ──
+	var sel_center := CenterContainer.new()
+	sel_center.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	sel_center.offset_top = -84.0
+	sel_center.offset_bottom = -52.0
+	sel_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(sel_center)
 
-	# Dirección y orientación actual [R]
-	var rot_col := VBoxContainer.new()
-	rot_col.add_theme_constant_override("separation", 1)
-	info_hbox.add_child(rot_col)
+	_selected_piece_btn = Button.new()
+	_selected_piece_btn.name = "SelectedPiecePill"
+	_selected_piece_btn.text = "🧱 Bloque ▾"
+	_selected_piece_btn.custom_minimum_size = Vector2(150, 28)
+	_selected_piece_btn.add_theme_font_size_override("font_size", 12)
+	_selected_piece_btn.add_theme_color_override("font_color", Color(0.45, 0.88, 0.75))
+	_selected_piece_btn.focus_mode = Control.FOCUS_NONE
+	_selected_piece_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var st_sel := StyleBoxFlat.new()
+	st_sel.bg_color = Color(0.08, 0.10, 0.14, 0.90)
+	st_sel.border_color = Color(0.25, 0.55, 0.85, 0.70)
+	st_sel.set_border_width_all(1)
+	st_sel.set_corner_radius_all(6)
+	st_sel.content_margin_left = 14.0
+	st_sel.content_margin_right = 14.0
+	st_sel.content_margin_top = 4.0
+	st_sel.content_margin_bottom = 4.0
+	_selected_piece_btn.add_theme_stylebox_override("normal", st_sel)
+	_selected_piece_btn.pressed.connect(_toggle_recent_parts_popup)
+	sel_center.add_child(_selected_piece_btn)
 
-	var rot_title := Label.new()
-	rot_title.text = "DIRECCIÓN [R]"
-	rot_title.add_theme_font_size_override("font_size", 9)
-	rot_title.add_theme_color_override("font_color", Color(0.55, 0.55, 0.55))
-	rot_col.add_child(rot_title)
+	# Desplegable de últimos 9 bloques seleccionados
+	var rec_center := CenterContainer.new()
+	rec_center.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	rec_center.offset_top = -230.0
+	rec_center.offset_bottom = -90.0
+	rec_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(rec_center)
 
+	_recent_parts_panel = PanelContainer.new()
+	_recent_parts_panel.name = "RecentPartsPopup"
+	_recent_parts_panel.visible = false
+	var st_rec := StyleBoxFlat.new()
+	st_rec.bg_color = Color(0.07, 0.09, 0.13, 0.96)
+	st_rec.border_color = Color(0.25, 0.65, 0.85, 0.85)
+	st_rec.set_border_width_all(1)
+	st_rec.set_corner_radius_all(8)
+	st_rec.set_content_margin_all(10)
+	_recent_parts_panel.add_theme_stylebox_override("panel", st_rec)
+	rec_center.add_child(_recent_parts_panel)
+
+	var rec_vbox := VBoxContainer.new()
+	rec_vbox.add_theme_constant_override("separation", 6)
+	_recent_parts_panel.add_child(rec_vbox)
+
+	var rec_hdr := Label.new()
+	rec_hdr.text = "🕘 Últimos Bloques (máx. 9)"
+	rec_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rec_hdr.add_theme_font_size_override("font_size", 11)
+	rec_hdr.add_theme_color_override("font_color", Color(0.45, 0.88, 0.75))
+	rec_vbox.add_child(rec_hdr)
+
+	_recent_parts_grid = GridContainer.new()
+	_recent_parts_grid.columns = 3
+	_recent_parts_grid.add_theme_constant_override("h_separation", 6)
+	_recent_parts_grid.add_theme_constant_override("v_separation", 6)
+	rec_vbox.add_child(_recent_parts_grid)
+	_rebuild_recent_parts_grid()
+
+	# ── Recuadro de 3 herramientas agrupadas (Cablear / Cadena-Oruga / Config) ─
+	_link_tools_panel = PanelContainer.new()
+	_link_tools_panel.name = "LinkToolsSubBar"
+	_link_tools_panel.visible = false
+	var st_lt := StyleBoxFlat.new()
+	st_lt.bg_color = Color(0.08, 0.10, 0.14, 0.92)
+	st_lt.border_color = Color(0.20, 0.70, 0.85, 0.75)
+	st_lt.set_border_width_all(1)
+	st_lt.set_corner_radius_all(6)
+	st_lt.content_margin_left = 8.0
+	st_lt.content_margin_right = 8.0
+	st_lt.content_margin_top = 4.0
+	st_lt.content_margin_bottom = 4.0
+	_link_tools_panel.add_theme_stylebox_override("panel", st_lt)
+	sel_center.add_child(_link_tools_panel)
+
+	var lt_hbox := HBoxContainer.new()
+	lt_hbox.add_theme_constant_override("separation", 6)
+	_link_tools_panel.add_child(lt_hbox)
+
+	var link_defs := [
+		{ "mode": 3, "label": "🔌 Cablear",      "color": Color(0.15, 0.75, 0.85) },
+		{ "mode": 4, "label": "⛓️ Cadena/Oruga", "color": Color(0.55, 0.45, 0.85) },
+		{ "mode": 5, "label": "⚙️ Config [C]",   "color": Color(0.65, 0.55, 0.25) },
+	]
+	for ld in link_defs:
+		var m_id: int = int(ld["mode"])
+		var lbtn := Button.new()
+		lbtn.text = str(ld["label"])
+		lbtn.custom_minimum_size = Vector2(118, 26)
+		lbtn.add_theme_font_size_override("font_size", 11)
+		lbtn.focus_mode = Control.FOCUS_NONE
+		lbtn.set_meta("accent_color", ld["color"])
+		lbtn.pressed.connect(func(): submode_selected.emit(m_id))
+		lt_hbox.add_child(lbtn)
+		_link_tool_buttons[m_id] = lbtn
+
+	# ── Recuadro de 3 herramientas agrupadas para Moldear (Extensor / Cincel / Espejo) ─
+	_mold_tools_panel = PanelContainer.new()
+	_mold_tools_panel.name = "MoldToolsSubBar"
+	_mold_tools_panel.visible = false
+	var st_mt := StyleBoxFlat.new()
+	st_mt.bg_color = Color(0.08, 0.10, 0.14, 0.92)
+	st_mt.border_color = Color(0.20, 0.75, 0.45, 0.75)
+	st_mt.set_border_width_all(1)
+	st_mt.set_corner_radius_all(6)
+	st_mt.content_margin_left = 8.0
+	st_mt.content_margin_right = 8.0
+	st_mt.content_margin_top = 4.0
+	st_mt.content_margin_bottom = 4.0
+	_mold_tools_panel.add_theme_stylebox_override("panel", st_mt)
+	sel_center.add_child(_mold_tools_panel)
+
+	var mt_hbox := HBoxContainer.new()
+	mt_hbox.add_theme_constant_override("separation", 6)
+	_mold_tools_panel.add_child(mt_hbox)
+
+	var mold_defs := [
+		{ "mode": 1, "label": "🟢 Extensor", "color": Color(0.15, 0.70, 0.35) },
+		{ "mode": 2, "label": "🟠 Cincel",   "color": Color(0.85, 0.45, 0.15) },
+	]
+	for md in mold_defs:
+		var m_id: int = int(md["mode"])
+		var mbtn := Button.new()
+		mbtn.text = str(md["label"])
+		mbtn.custom_minimum_size = Vector2(110, 26)
+		mbtn.add_theme_font_size_override("font_size", 11)
+		mbtn.focus_mode = Control.FOCUS_NONE
+		mbtn.set_meta("accent_color", md["color"])
+		mbtn.pressed.connect(func(): submode_selected.emit(m_id))
+		mt_hbox.add_child(mbtn)
+		_mold_tool_buttons[m_id] = mbtn
+
+	_mold_mirror_btn = Button.new()
+	_mold_mirror_btn.text = "🪞 Espejo: OFF"
+	_mold_mirror_btn.custom_minimum_size = Vector2(118, 26)
+	_mold_mirror_btn.add_theme_font_size_override("font_size", 11)
+	_mold_mirror_btn.focus_mode = Control.FOCUS_NONE
+	_mold_mirror_btn.pressed.connect(func(): mirror_toggled.emit())
+	mt_hbox.add_child(_mold_mirror_btn)
+	set_mirror_mode_active(false)
+
+	var mold_rot_btn := Button.new()
+	mold_rot_btn.text = "🔄 Rotar [R]"
+	mold_rot_btn.custom_minimum_size = Vector2(102, 26)
+	mold_rot_btn.add_theme_font_size_override("font_size", 11)
+	mold_rot_btn.focus_mode = Control.FOCUS_NONE
+	var rst_rot := StyleBoxFlat.new()
+	rst_rot.bg_color = Color(0.12, 0.14, 0.18, 0.88)
+	rst_rot.border_color = Color(0.35, 0.70, 0.90)
+	rst_rot.set_border_width_all(1)
+	rst_rot.set_corner_radius_all(4)
+	mold_rot_btn.add_theme_stylebox_override("normal", rst_rot)
+	mold_rot_btn.pressed.connect(func(): rotate_requested.emit())
+	mt_hbox.add_child(mold_rot_btn)
+
+	# ── Recuadro de 3 herramientas agrupadas para Inspección (Viento / Centrar / Chequeos) ─
+	_inspect_tools_panel = PanelContainer.new()
+	_inspect_tools_panel.name = "InspectToolsSubBar"
+	_inspect_tools_panel.visible = false
+	var st_it := StyleBoxFlat.new()
+	st_it.bg_color = Color(0.08, 0.10, 0.14, 0.92)
+	st_it.border_color = Color(0.45, 0.65, 0.90, 0.75)
+	st_it.set_border_width_all(1)
+	st_it.set_corner_radius_all(6)
+	st_it.content_margin_left = 8.0
+	st_it.content_margin_right = 8.0
+	st_it.content_margin_top = 4.0
+	st_it.content_margin_bottom = 4.0
+	_inspect_tools_panel.add_theme_stylebox_override("panel", st_it)
+	sel_center.add_child(_inspect_tools_panel)
+
+	var it_hbox := HBoxContainer.new()
+	it_hbox.add_theme_constant_override("separation", 6)
+	_inspect_tools_panel.add_child(it_hbox)
+
+	var inspect_defs := [
+		{ "id": "wind",   "label": "🌬️ Viento [V]",   "color": Color(0.30, 0.70, 0.80) },
+		{ "id": "focus",  "label": "🎯 Centrar [F]",  "color": Color(0.70, 0.70, 0.20) },
+		{ "id": "checks", "label": "🔧 Chequeos [X]", "color": Color(0.35, 0.65, 0.95) },
+	]
+	for idf in inspect_defs:
+		var ibtn := Button.new()
+		ibtn.text = str(idf["label"])
+		ibtn.custom_minimum_size = Vector2(118, 26)
+		ibtn.add_theme_font_size_override("font_size", 11)
+		ibtn.focus_mode = Control.FOCUS_NONE
+		var ist := StyleBoxFlat.new()
+		ist.bg_color = Color(0.12, 0.14, 0.18, 0.88)
+		ist.border_color = (idf["color"] as Color).darkened(0.25)
+		ist.set_border_width_all(1)
+		ist.set_corner_radius_all(4)
+		ibtn.add_theme_stylebox_override("normal", ist)
+		var act_id: String = str(idf["id"])
+		ibtn.pressed.connect(func() -> void:
+			match act_id:
+				"wind": wind_tunnel_toggled.emit()
+				"focus": focus_requested.emit()
+				"checks": vehicle_checks_requested.emit()
+		)
+		it_hbox.add_child(ibtn)
+
+	# Telemetría / Avisos (solo visible en Modo Conducir o ante advertencias)
 	_rot_label = Label.new()
-	_rot_label.text = "NORTH →"
-	_rot_label.add_theme_font_size_override("font_size", 13)
-	_rot_label.add_theme_color_override("font_color", Color(0.70, 1.0, 0.70))
-	rot_col.add_child(_rot_label)
+	_drive_telemetry_panel = PanelContainer.new()
+	_drive_telemetry_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_drive_telemetry_panel.offset_left = 14.0
+	_drive_telemetry_panel.offset_right = -14.0
+	_drive_telemetry_panel.offset_top = -40.0
+	_drive_telemetry_panel.offset_bottom = -6.0
+	_drive_telemetry_panel.visible = false
+	var st_tel := StyleBoxFlat.new()
+	st_tel.bg_color = Color(0.06, 0.08, 0.12, 0.88)
+	st_tel.set_corner_radius_all(6)
+	st_tel.set_content_margin_all(6)
+	_drive_telemetry_panel.add_theme_stylebox_override("panel", st_tel)
+	add_child(_drive_telemetry_panel)
 
-	var vsep1 := VSeparator.new()
-	info_hbox.add_child(vsep1)
-
-	# Botón de Chequeos del Vehículo & Transmisión [X]
-	var btn_checks := Button.new()
-	btn_checks.text = "🔧 [X] Chequeos"
-	btn_checks.custom_minimum_size = Vector2(110, 26)
-	btn_checks.add_theme_font_size_override("font_size", 11)
-	btn_checks.focus_mode = Control.FOCUS_NONE
-	var style_ch := StyleBoxFlat.new()
-	style_ch.bg_color = Color(0.14, 0.18, 0.24, 0.9)
-	style_ch.border_color = Color(0.35, 0.65, 0.95)
-	style_ch.set_border_width_all(1)
-	style_ch.set_corner_radius_all(4)
-	btn_checks.add_theme_stylebox_override("normal", style_ch)
-	btn_checks.pressed.connect(func(): vehicle_checks_requested.emit())
-	info_hbox.add_child(btn_checks)
-
-	# Botón de Atajos / Guía de Teclado [F1]
-	var btn_shortcuts := Button.new()
-	btn_shortcuts.text = "⌨️ [F1] Atajos"
-	btn_shortcuts.custom_minimum_size = Vector2(100, 26)
-	btn_shortcuts.add_theme_font_size_override("font_size", 11)
-	btn_shortcuts.focus_mode = Control.FOCUS_NONE
-	var style_sc := StyleBoxFlat.new()
-	style_sc.bg_color = Color(0.14, 0.20, 0.18, 0.9)
-	style_sc.border_color = Color(0.35, 0.85, 0.55)
-	style_sc.set_border_width_all(1)
-	style_sc.set_corner_radius_all(4)
-	btn_shortcuts.add_theme_stylebox_override("normal", style_sc)
-	btn_shortcuts.pressed.connect(func(): shortcuts_requested.emit())
-	info_hbox.add_child(btn_shortcuts)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_hbox.add_child(spacer)
-
-	# Feedback de acción / notificaciones
 	_info_label = Label.new()
-	_info_label.text = "[Clic Izq] Colocar    [Clic Der] Borrar    [Space] Conducir"
-	_info_label.add_theme_font_size_override("font_size", 11)
-	_info_label.add_theme_color_override("font_color", Color(0.55, 0.55, 0.55))
-	_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	info_hbox.add_child(_info_label)
+	_info_label.text = ""
+	_info_label.add_theme_font_size_override("font_size", 12)
+	_info_label.add_theme_color_override("font_color", Color(0.55, 0.85, 0.55))
+	_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_drive_telemetry_panel.add_child(_info_label)
 
 # ─── Submodos y Deshacer/Rehacer ───────────────────────────────────────────────
 func set_submode(mode: int, mode_name: String = "") -> void:
@@ -396,6 +506,23 @@ func set_submode(mode: int, mode_name: String = "") -> void:
 			style.set_border_width_all(1)
 		btn.add_theme_stylebox_override("normal", style)
 
+	_inspect_bar_open = false
+	_update_selected_piece_visibility()
+	for dict_btns in [_link_tool_buttons, _mold_tool_buttons]:
+		for m_id in dict_btns.keys():
+			var lbtn: Button = dict_btns[m_id]
+			var is_l_sel: bool = (int(m_id) == mode)
+			var l_col: Color = lbtn.get_meta("accent_color", Color(0.2, 0.7, 0.85))
+			var lst := StyleBoxFlat.new()
+			lst.set_corner_radius_all(4)
+			lst.set_border_width_all(1)
+			if is_l_sel:
+				lst.bg_color = l_col.darkened(0.25)
+				lst.border_color = Color.WHITE
+			else:
+				lst.bg_color = Color(0.12, 0.14, 0.18, 0.88)
+				lst.border_color = l_col.darkened(0.35)
+			lbtn.add_theme_stylebox_override("normal", lst)
 	if _info_label != null:
 		match mode:
 			0: # BUILD
@@ -419,14 +546,34 @@ func show_history_action(desc: String) -> void:
 # ─── Dual Hotbar Deslizante y Modo Espejo (Etapa 5) ───────────────────────────
 func _on_tool_hotbar_pressed(action: int) -> void:
 	match action:
-		0: submode_selected.emit(0)
-		1: submode_selected.emit(1)
-		2: submode_selected.emit(2)
-		3: submode_selected.emit(3)
-		4: mirror_toggled.emit()
-		5: wind_tunnel_toggled.emit()
-		6: focus_requested.emit()
-		7: open_catalog_requested.emit()
+		0:
+			_inspect_bar_open = false
+			if _current_submode == 0:
+				open_catalog_requested.emit()
+			else:
+				submode_selected.emit(0)
+		1:
+			_inspect_bar_open = false
+			submode_selected.emit(1)
+		2:
+			_inspect_bar_open = false
+			submode_selected.emit(2)
+		3:
+			_inspect_bar_open = false
+			submode_selected.emit(3)
+		4:
+			mirror_toggled.emit()
+		5:
+			_inspect_bar_open = not _inspect_bar_open
+			_update_selected_piece_visibility()
+		6:
+			focus_requested.emit()
+		7:
+			_inspect_bar_open = false
+			submode_selected.emit(4)
+		8:
+			_inspect_bar_open = false
+			submode_selected.emit(5)
 	tool_slot_selected.emit(action)
 
 func toggle_hotbar_mode() -> int:
@@ -452,6 +599,18 @@ func set_mirror_mode_active(active: bool) -> void:
 		else:
 			_mirror_status_label.text = "🪞 OFF"
 			_mirror_status_label.add_theme_color_override("font_color", Color(0.55, 0.55, 0.60))
+	if _mold_mirror_btn != null:
+		_mold_mirror_btn.text = "🪞 Espejo: ON" if active else "🪞 Espejo: OFF"
+		var mst := StyleBoxFlat.new()
+		mst.set_corner_radius_all(4)
+		mst.set_border_width_all(1)
+		if active:
+			mst.bg_color = Color(0.15, 0.42, 0.52, 0.95)
+			mst.border_color = Color(0.45, 0.90, 1.0)
+		else:
+			mst.bg_color = Color(0.12, 0.14, 0.18, 0.88)
+			mst.border_color = Color(0.30, 0.45, 0.52)
+		_mold_mirror_btn.add_theme_stylebox_override("normal", mst)
 
 # ─── API pública de Build Mode ────────────────────────────────────────────────
 func select_hotbar_slot(slot_idx: int) -> void:
@@ -473,7 +632,77 @@ func select_hotbar_slot(slot_idx: int) -> void:
 			style.set_border_width_all(1)
 		btn.add_theme_stylebox_override("normal", style)
 
+func _update_selected_piece_visibility() -> void:
+	var show_inspect: bool = (not _current_mode_is_drive) and _inspect_bar_open
+	if is_instance_valid(_inspect_tools_panel):
+		_inspect_tools_panel.visible = show_inspect
+	if is_instance_valid(_selected_piece_btn):
+		_selected_piece_btn.visible = (not _current_mode_is_drive) and (not show_inspect) and (_current_submode == 0)
+	if is_instance_valid(_recent_parts_panel) and ((_current_mode_is_drive) or show_inspect or (_current_submode != 0)):
+		_recent_parts_panel.visible = false
+	if is_instance_valid(_mold_tools_panel):
+		_mold_tools_panel.visible = (not _current_mode_is_drive) and (not show_inspect) and (_current_submode in [1, 2])
+	if is_instance_valid(_link_tools_panel):
+		_link_tools_panel.visible = (not _current_mode_is_drive) and (not show_inspect) and (_current_submode in [3, 4, 5])
+
+func get_active_tool_context() -> String:
+	if _current_mode_is_drive:
+		return "drive"
+	if _inspect_bar_open:
+		return "inspect"
+	if _current_submode in [1, 2]:
+		return "mold"
+	if _current_submode in [3, 4, 5]:
+		return "link"
+	return "build"
+
+func _toggle_recent_parts_popup() -> void:
+	if is_instance_valid(_recent_parts_panel):
+		_recent_parts_panel.visible = not _recent_parts_panel.visible
+		if _recent_parts_panel.visible:
+			_rebuild_recent_parts_grid()
+
+func _rebuild_recent_parts_grid() -> void:
+	if not is_instance_valid(_recent_parts_grid):
+		return
+	for ch in _recent_parts_grid.get_children():
+		ch.queue_free()
+	var active_pt: int = _recent_parts[0] if not _recent_parts.is_empty() else 1
+	for pt in _recent_parts:
+		var rbtn := Button.new()
+		rbtn.text = PartData.get_part_name(pt)
+		rbtn.custom_minimum_size = Vector2(138, 28)
+		rbtn.add_theme_font_size_override("font_size", 11)
+		rbtn.focus_mode = Control.FOCUS_NONE
+		var rst := StyleBoxFlat.new()
+		rst.set_corner_radius_all(4)
+		rst.set_border_width_all(1)
+		if pt == active_pt:
+			rst.bg_color = Color(0.15, 0.35, 0.55, 0.95)
+			rst.border_color = Color(0.45, 0.90, 0.80)
+		else:
+			rst.bg_color = Color(0.12, 0.14, 0.18, 0.90)
+			rst.border_color = Color(0.30, 0.35, 0.45)
+		rbtn.add_theme_stylebox_override("normal", rst)
+		var pt_cap: int = pt
+		rbtn.pressed.connect(func() -> void:
+			_recent_parts_panel.visible = false
+			hotbar_selected.emit(pt_cap)
+			update_selected_piece(pt_cap)
+		)
+		_recent_parts_grid.add_child(rbtn)
+
 func update_selected_piece(part_type: int) -> void:
+	if _selected_piece_btn != null:
+		_selected_piece_btn.text = "🧱 %s ▾" % PartData.get_part_name(part_type)
+	var idx_found: int = _recent_parts.find(part_type)
+	if idx_found != -1:
+		_recent_parts.remove_at(idx_found)
+	_recent_parts.push_front(part_type)
+	if _recent_parts.size() > 9:
+		_recent_parts.resize(9)
+	if is_instance_valid(_recent_parts_panel) and _recent_parts_panel.visible:
+		_rebuild_recent_parts_grid()
 	# Actualizar highlight en el hotbar si coincide
 	for i in HOTBAR_CONFIG.size():
 		if HOTBAR_CONFIG[i]["type"] == part_type:
@@ -499,22 +728,36 @@ func set_rotation_active(active: bool) -> void:
 		set_build_mode_hints()
 
 func show_warning(msg: String, is_blocking: bool = false) -> void:
+	if _drive_telemetry_panel != null:
+		_drive_telemetry_panel.visible = true
 	if _info_label != null:
 		_info_label.text = msg
 		_info_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.35) if is_blocking else Color(1.0, 0.85, 0.25))
 
 func set_build_mode_hints() -> void:
 	_current_mode_is_drive = false
+	if is_instance_valid(_bar_root):
+		_bar_root.visible = true
 	if is_instance_valid(_slider_wrapper):
 		_slider_wrapper.visible = true
-	if _info_label != null:
-		_info_label.text = "[Clic Izq] Colocar    [Clic Der] Borrar    [Space] Conducir"
-		_info_label.add_theme_color_override("font_color", Color(0.55, 0.55, 0.55))
+	if is_instance_valid(_top_right_bar):
+		_top_right_bar.visible = true
+	if is_instance_valid(_drive_telemetry_panel):
+		_drive_telemetry_panel.visible = false
+	_update_selected_piece_visibility()
 
 func set_drive_mode_hints() -> void:
 	_current_mode_is_drive = true
+	if is_instance_valid(_bar_root):
+		_bar_root.visible = false
 	if is_instance_valid(_slider_wrapper):
 		_slider_wrapper.visible = false
+	if is_instance_valid(_top_right_bar):
+		_top_right_bar.visible = false
+	_inspect_bar_open = false
+	_update_selected_piece_visibility()
+	if is_instance_valid(_drive_telemetry_panel):
+		_drive_telemetry_panel.visible = true
 	if _info_label != null:
 		_info_label.text = "[WASD / Flechas] Conducir    [Espacio] Freno    [Space] Volver a Construir"
 		_info_label.add_theme_color_override("font_color", Color(0.55, 0.85, 0.55))

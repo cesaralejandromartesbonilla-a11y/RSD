@@ -54,6 +54,9 @@ static func _build_table() -> void:
 	_table[22] = _make_gear(1.0, 3)   # GEAR_24   radio 3
 	_table[307] = _make_gear(1.4, 4)  # GEAR_32   radio 4
 	_table[83] = _make_gear(1.8, 5)   # GEAR_40   radio 5
+	var p_chain := _make_gear(0.6, 2) # PART_GEAR_CHAIN (305)
+	p_chain.max_torque_limit = 240.0
+	_table[305] = p_chain
 
 	# ── Motores eléctricos ──────────────────────────────────────────────────
 	var elec := [23, 29, 30, 60, 61, 62, 63, 64, 81, 113, 195, 196]
@@ -67,7 +70,7 @@ static func _build_table() -> void:
 		p.torque_output = torques[i]
 		_table[elec[i]] = p
 
-	# ── Motores de combustión ───────────────────────────────────────────────
+	# ── Motores de combustión y avanzados ───────────────────────────────────
 	for data in [
 		[58, 2.0, 150.0, 40.0],   # COMBUSTION_1
 		[59, 3.0, 160.0, 70.0],   # COMBUSTION_2
@@ -76,17 +79,33 @@ static func _build_table() -> void:
 		[119, 3.5, 160.0, 80.0],  # REAL_2
 		[120, 5.0, 175.0, 120.0], # REAL_3
 		[121, 7.0, 190.0, 160.0], # REAL_4
+		[189, 2.2, 140.0, 55.0],  # TWO_STROKE
+		[201, 2.8, 155.0, 95.0],  # ROTARY_V1
+		[202, 3.6, 165.0, 130.0], # ROTARY_V2
+		[260, 6.5, 220.0, 185.0], # V_ENGINE
+		[304, 7.5, 240.0, 210.0], # DUKE_ENGINE
+		[312, 9.0, 280.0, 260.0], # FUSION_ENGINE
+		[123, 1.5, 130.0, 45.0],  # PNEUMATIC_1
+		[124, 2.2, 145.0, 75.0],  # PNEUMATIC_2
+		[125, 3.0, 160.0, 110.0], # PNEUMATIC_3
 	]:
 		var p := PhysicsProps.new(data[1], data[2], 3)
 		p.is_motor = true
 		p.torque_output = data[3]
 		_table[int(data[0])] = p
 
-	# ── Ruedas ──────────────────────────────────────────────────────────────
-	for t in [26, 31, 32, 33, 134, 49, 135, 114, 115, 185, 193, 313, 314, 315, 316]:
-		var p := PhysicsProps.new(1.5, 90.0, 2)  # MECHANICS
+	# ── Ruedas y Orugas ─────────────────────────────────────────────────────
+	for t in [26, 31, 32, 33, 134, 49, 135, 114, 115, 185, 193, 152, 313, 314, 315, 316]:
+		var p := PhysicsProps.new(2.0 if t == 152 else 1.5, 180.0 if t == 152 else 90.0, 2)  # MECHANICS
 		p.is_wheel = true
 		_table[t] = p
+
+	var p_track := PhysicsProps.new(3.2, 220.0, 2) # PART_TANK_TRACKS
+	p_track.is_structure = true
+	_table[310] = p_track
+	var p_tsteer := PhysicsProps.new(1.5, 140.0, 2) # PART_TANK_STEERING_MODULE
+	p_tsteer.is_structure = true
+	_table[349] = p_tsteer
 
 	# ── Suspensiones ────────────────────────────────────────────────────────
 	for t in [39, 76, 75, 96, 110, 106, 132, 130, 154, 294, 302, 298, 303]:
@@ -96,7 +115,9 @@ static func _build_table() -> void:
 
 	# ── Frenos ──────────────────────────────────────────────────────────────
 	for t in [235, 236, 237]:
-		_table[t] = PhysicsProps.new(0.5, 80.0, 2)
+		var p_brk := PhysicsProps.new(0.5, 80.0, 2)
+		p_brk.is_structure = true
+		_table[t] = p_brk
 
 	# ── Pistones ────────────────────────────────────────────────────────────
 	for t in [92, 139, 140]:
@@ -150,6 +171,30 @@ static func _build_table() -> void:
 	var p_hopper := PhysicsProps.new(2.5, 180.0, 4)  # PART_STORAGE_HOPPER
 	p_hopper.is_structure = true
 	_table[365] = p_hopper
+
+	# ── Motores de Combustión Modulares por Partes (370..374) ───────────────
+	var p_crank := PhysicsProps.new(2.4, 160.0, 3) # PART_ENGINE_CRANKCASE
+	p_crank.is_structure = true
+	_table[370] = p_crank
+	var p_cyl := PhysicsProps.new(1.2, 140.0, 3)   # PART_ENGINE_CYLINDER
+	p_cyl.is_structure = true
+	_table[371] = p_cyl
+	var p_head := PhysicsProps.new(0.9, 120.0, 3)  # PART_ENGINE_HEAD
+	p_head.is_structure = true
+	_table[372] = p_head
+	_table[373] = PhysicsProps.new(0.7, 90.0, 3)   # PART_ENGINE_EXHAUST
+	_table[374] = PhysicsProps.new(1.8, 150.0, 3)  # PART_ENGINE_FLYWHEEL
+
+	var p_tank := PhysicsProps.new(1.4, 130.0, 4)  # PART_FLUID_TANK (SPECIALS)
+	p_tank.is_structure = true
+	_table[375] = p_tank
+
+	var p_bridge := PhysicsProps.new(0.8, 100.0, 4) # PART_DATA_BRIDGE (SPECIALS)
+	p_bridge.is_structure = true
+	_table[376] = p_bridge
+
+	var p_trophy := PhysicsProps.new(2.2, 160.0, 2) # PART_SUSPENSION_TROPHY (MECHANICS)
+	_table[377] = p_trophy
 
 static func _make_gear(mass: float, radius: int) -> PhysicsProps:
 	var p := PhysicsProps.new(mass, 100.0, 2)  # MECHANICS
@@ -287,6 +332,7 @@ static func get_wheel_compound(part_type: int) -> String:
 	match part_type:
 		313, 314, 315, 316: return "slick"
 		134, 49, 135:       return "mud_terrain"
+		152, 193, 310:      return "track"
 		_:                  return "street"
 
 ## Nombre legible para telemetría y HUD
@@ -314,6 +360,15 @@ static func get_part_name(part_type: int) -> String:
 		59: return "Motor Combustión 2"
 		78: return "Motor Combustión 3"
 		112: return "Motor Combustión 4"
+		189: return "Motor 2 Tiempos"
+		201: return "Motor Rotativo V1"
+		202: return "Motor Rotativo V2"
+		260: return "Motor V-Engine"
+		304: return "Motor Duke"
+		312: return "Motor Fusión"
+		123: return "Motor Neumático 1"
+		124: return "Motor Neumático 2"
+		125: return "Motor Neumático 3"
 		23: return "Motor Eléctrico 1"
 		29: return "Motor Eléctrico 2"
 		30: return "Motor Eléctrico 3"
@@ -327,4 +382,106 @@ static func get_part_name(part_type: int) -> String:
 		363: return "Prensa Mecánica"
 		364: return "Terminal de Venta"
 		365: return "Tolva de Almacén"
+		370: return "Base Cárter / Cigüeñal"
+		371: return "Bloque Cilindro"
+		372: return "Culata / Cubierta"
+		373: return "Colector de Escape"
+		374: return "Volante de Inercia"
+		305: return "Piñón de Cadena"
+		92:  return "Pistón Hidráulico 1"
+		139: return "Pistón Hidráulico 2"
+		140: return "Pistón Hidráulico 3"
+		152: return "Rueda de Oruga"
+		193: return "Rueda Tractor"
+		310: return "Oruga de Tanque"
+		349: return "Módulo Giro Tanque"
+		375: return "Tanque Fluido Modular"
+		376: return "Conector de Datos (Bus)"
+		377: return "Suspensión Trophy (Trailing Arm)"
 		_: return "Pieza #%d" % part_type
+
+static func is_fluid_tank(part_type: int) -> bool:
+	return part_type == 375
+
+static func is_data_bridge(part_type: int) -> bool:
+	return part_type == 376
+
+static func is_suspension(part_type: int) -> bool:
+	return part_type in [39, 76, 75, 96, 110, 106, 132, 130, 154, 294, 302, 298, 303, 377]
+
+static func get_suspension_specs(part_type: int) -> Dictionary:
+	if part_type == 377:
+		return { "travel": 0.24, "stiffness": 1800.0, "damping": 180.0 }
+	return { "travel": 0.14, "stiffness": 2200.0, "damping": 160.0 }
+
+static func is_brake(part_type: int) -> bool:
+	return part_type in [235, 236, 237]
+
+static func get_brake_torque(part_type: int) -> float:
+	match part_type:
+		235: return 900.0
+		236: return 1400.0
+		237: return 2000.0
+	return 0.0
+
+static func is_piston(part_type: int) -> bool:
+	return part_type in [92, 139, 140]
+
+static func get_piston_specs(part_type: int) -> Dictionary:
+	match part_type:
+		139: return { "force": 3200.0, "stroke": 0.50, "speed": 1.4 }
+		140: return { "force": 5000.0, "stroke": 0.65, "speed": 1.8 }
+		_:   return { "force": 1800.0, "stroke": 0.40, "speed": 1.1 }
+
+static func is_seat(part_type: int) -> bool:
+	return part_type == 27
+
+static func is_chain_sprocket(part_type: int) -> bool:
+	return part_type == 305
+
+static func is_tank_track_part(part_type: int) -> bool:
+	return part_type == 310 or part_type == 152 or part_type == 349
+
+static func is_modular_engine_part(part_type: int) -> bool:
+	return part_type >= 370 and part_type <= 374
+
+## Curva de par normalizada (0..1 RPM -> 0..1 Torque) según familia de motor.
+static func get_motor_curve(motor_family: int) -> Curve:
+	var c := Curve.new()
+	match motor_family:
+		1: # ELECTRIC: par instantáneo alto desde 0 RPM y meseta sostenida
+			c.add_point(Vector2(0.00, 0.88))
+			c.add_point(Vector2(0.25, 1.00))
+			c.add_point(Vector2(0.55, 0.98))
+			c.add_point(Vector2(0.80, 0.88))
+			c.add_point(Vector2(1.00, 0.72))
+		3: # V_ENGINE: alto par sostenido en medio y alto régimen
+			c.add_point(Vector2(0.00, 0.72))
+			c.add_point(Vector2(0.45, 1.00))
+			c.add_point(Vector2(0.80, 0.96))
+			c.add_point(Vector2(1.00, 0.84))
+		4: # ROTARY: entrega progresiva hacia altas RPM
+			c.add_point(Vector2(0.00, 0.42))
+			c.add_point(Vector2(0.50, 0.78))
+			c.add_point(Vector2(0.85, 1.00))
+			c.add_point(Vector2(1.00, 0.95))
+		5: # PNEUMATIC: empuje inicial fuerte por presión acumulada
+			c.add_point(Vector2(0.00, 0.96))
+			c.add_point(Vector2(0.45, 0.85))
+			c.add_point(Vector2(1.00, 0.62))
+		_: # COMBUSTION: pico en medio/alto régimen
+			c.add_point(Vector2(0.00, 0.55))
+			c.add_point(Vector2(0.50, 0.95))
+			c.add_point(Vector2(0.68, 1.00))
+			c.add_point(Vector2(1.00, 0.78))
+	c.bake()
+	return c
+
+## Tasa de respuesta de RPM (inercia inversa) por familia de motor.
+static func get_motor_inertia_rate(motor_family: int) -> float:
+	match motor_family:
+		1: return 10.0 # ELECTRIC: respuesta casi instantánea
+		3: return 4.8  # V_ENGINE: mayor masa rotacional
+		4: return 8.5  # ROTARY: sube rápido de vueltas
+		5: return 7.5  # PNEUMATIC
+		_: return 6.0  # COMBUSTION

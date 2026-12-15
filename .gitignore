@@ -12,6 +12,7 @@ export_presets.cfg
 scratch/
 ref/
 user/
+tmp_pipeline_export/
 
 # OS & editor files
 .DS_Store

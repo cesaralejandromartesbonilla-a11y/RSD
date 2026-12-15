@@ -12,6 +12,11 @@
 class_name PartMeshFactory
 extends RefCounted
 
+const EngineMeshBuilder = preload("res://core/meshes/engine_mesh_builder.gd")
+const ModularEngineMeshBuilder = preload("res://core/meshes/modular_engine_mesh_builder.gd")
+const FluidTankMeshBuilder = preload("res://core/meshes/fluid_tank_mesh_builder.gd")
+const SuspensionMeshBuilder = preload("res://core/meshes/suspension_mesh_builder.gd")
+
 static var _gear_mesh_cache: Dictionary = {} # cache_key -> ArrayMesh
 static var _block_mesh_cache: Dictionary = {} # cell_size_key -> ArrayMesh
 static var _beam_mesh_cache: Dictionary = {} # cache_key -> ArrayMesh
@@ -160,47 +165,18 @@ static func create_visual_node(config: PartConfig, cell_size: float) -> Node3D:
 		_apply_direction_orientation(root, config.direction)
 
 	elif props.is_motor:
-		# Carcasa principal del motor hueca con túnel pasante coaxial a lo largo de Z (fwd)
-		var body_mi := MeshInstance3D.new()
-		body_mi.mesh = get_motor_body_mesh(cell_size)
-		body_mi.material_override = _mat_motor
-		root.add_child(body_mi)
-
-		# Aletas disipadoras en los laterales (+X y -X)
-		for side in [-1.0, 1.0]:
-			var fin_mi := MeshInstance3D.new()
-			var fin_box := BoxMesh.new()
-			fin_box.size = Vector3(cell_size * 0.05, cell_size * 0.70, cell_size * 0.76)
-			fin_mi.mesh = fin_box
-			fin_mi.position = Vector3(side * cell_size * 0.44, 0.0, 0.0)
-			fin_mi.material_override = _mat_motor_fin
-			root.add_child(fin_mi)
-
-		# Brida / placas de montaje base en la cara inferior (-Y)
-		var plate_w: float = (cell_size * 0.96 - cell_size / 3.0) * 0.5
-		var plate_pos_x: float = (cell_size / 3.0 * 0.5) + (plate_w * 0.5)
-		for side in [-1.0, 1.0]:
-			var plate_mi := MeshInstance3D.new()
-			var p_box := BoxMesh.new()
-			p_box.size = Vector3(plate_w, cell_size * 0.08, cell_size * 0.88)
-			plate_mi.mesh = p_box
-			plate_mi.position = Vector3(side * plate_pos_x, -cell_size * 0.43, 0.0)
-			plate_mi.material_override = _mat_dark_metal
-			root.add_child(plate_mi)
-
-		# Socket de salida rotatorio hueco en la cara frontal (+Z local, coaxial con fwd)
-		var rotator := Node3D.new()
-		rotator.name = "Rotator"
-		var shaft_mi := MeshInstance3D.new()
 		var r_bore: float = (cell_size / 3.0) * 0.48
 		var r_socket_outer: float = r_bore + cell_size * 0.04
-		shaft_mi.mesh = get_tube_mesh(r_bore, r_socket_outer, cell_size * 0.20, 16)
-		shaft_mi.material_override = _mat_steel
-		shaft_mi.rotation = Vector3(deg_to_rad(90.0), 0.0, 0.0)
-		shaft_mi.position = Vector3(0.0, 0.0, cell_size * 0.46)
-		rotator.add_child(shaft_mi)
-		root.add_child(rotator)
-
+		var motor_node := EngineMeshBuilder.build_motor_visual(
+			config.part_type,
+			cell_size,
+			get_motor_body_mesh(cell_size),
+			get_tube_mesh(r_bore, r_socket_outer, cell_size * 0.20, 16)
+		)
+		for child in motor_node.get_children():
+			motor_node.remove_child(child)
+			root.add_child(child)
+		motor_node.free()
 		_apply_part_basis(root, config.direction, config.rotation)
 
 	elif props.is_wheel:
@@ -208,6 +184,69 @@ static func create_visual_node(config: PartConfig, cell_size: float) -> Node3D:
 		var wheel_node := create_wheel_visual(w_rad, cell_size)
 		root.add_child(wheel_node)
 		_apply_direction_orientation(root, config.direction)
+
+	elif PartData.is_modular_engine_part(config.part_type):
+		var r_bore_m: float = (cell_size / 3.0) * 0.48
+		var r_outer_m: float = r_bore_m + cell_size * 0.04
+		var mod_node := ModularEngineMeshBuilder.build_part_visual(
+			config.part_type,
+			cell_size,
+			get_motor_body_mesh(cell_size),
+			get_tube_mesh(r_bore_m, r_outer_m, cell_size * 0.20, 16)
+		)
+		for child in mod_node.get_children():
+			mod_node.remove_child(child)
+			root.add_child(child)
+		mod_node.free()
+		_apply_part_basis(root, config.direction, config.rotation)
+
+	elif PartData.is_suspension(config.part_type):
+		var susp_node := SuspensionMeshBuilder.build_suspension_visual(config.part_type, cell_size)
+		for child in susp_node.get_children():
+			susp_node.remove_child(child)
+			root.add_child(child)
+		susp_node.free()
+		_apply_part_basis(root, config.direction, config.rotation)
+
+	elif PartData.is_brake(config.part_type):
+		var brk_node := SuspensionMeshBuilder.build_brake_visual(cell_size, config.part_type)
+		for child in brk_node.get_children():
+			brk_node.remove_child(child)
+			root.add_child(child)
+		brk_node.free()
+		_apply_part_basis(root, config.direction, config.rotation)
+
+	elif PartData.is_piston(config.part_type):
+		var pst_node := SuspensionMeshBuilder.build_piston_visual(cell_size, config.part_type)
+		for child in pst_node.get_children():
+			pst_node.remove_child(child)
+			root.add_child(child)
+		pst_node.free()
+		_apply_direction_orientation(root, config.direction)
+
+	elif PartData.is_seat(config.part_type):
+		var seat_node := SuspensionMeshBuilder.build_seat_visual(cell_size)
+		for child in seat_node.get_children():
+			seat_node.remove_child(child)
+			root.add_child(child)
+		seat_node.free()
+		_apply_part_basis(root, config.direction, config.rotation)
+
+	elif PartData.is_fluid_tank(config.part_type):
+		var tank_node := FluidTankMeshBuilder.build_tank_visual(cell_size)
+		for child in tank_node.get_children():
+			tank_node.remove_child(child)
+			root.add_child(child)
+		tank_node.free()
+		_apply_part_basis(root, config.direction, config.rotation)
+
+	elif PartData.is_data_bridge(config.part_type):
+		var db_node := FluidTankMeshBuilder.build_data_bridge_visual(cell_size)
+		for child in db_node.get_children():
+			db_node.remove_child(child)
+			root.add_child(child)
+		db_node.free()
+		_apply_part_basis(root, config.direction, config.rotation)
 
 	elif PartData.is_aero_surface(config.part_type):
 		var plate_node := create_aero_plate_visual(config.part_type, cell_size)
@@ -847,6 +886,32 @@ static func get_part_ghost_mesh_and_scale(part_type: int, cell_size: float, leng
 	elif PartData.is_extractor(part_type):
 		var bm := BoxMesh.new()
 		bm.size = Vector3(cell_size * 0.90, cell_size * 0.90, cell_size * 0.90)
+		return { "mesh": bm, "scale": Vector3.ONE, "rotation_degrees": Vector3.ZERO }
+
+	elif PartData.is_modular_engine_part(part_type):
+		if part_type == 370:
+			return { "mesh": get_motor_body_mesh(cell_size), "scale": Vector3.ONE, "rotation_degrees": Vector3.ZERO }
+		var bm := BoxMesh.new()
+		bm.size = Vector3.ONE * cell_size * 0.78
+		return { "mesh": bm, "scale": Vector3.ONE, "rotation_degrees": Vector3.ZERO }
+
+	elif PartData.is_brake(part_type):
+		var dcyl := CylinderMesh.new()
+		dcyl.top_radius = cell_size * 0.36
+		dcyl.bottom_radius = cell_size * 0.36
+		dcyl.height = cell_size * 0.12
+		return { "mesh": dcyl, "scale": Vector3.ONE, "rotation_degrees": Vector3(90.0, 0.0, 0.0) }
+
+	elif PartData.is_piston(part_type):
+		var pcyl := CylinderMesh.new()
+		pcyl.top_radius = cell_size * 0.18
+		pcyl.bottom_radius = cell_size * 0.18
+		pcyl.height = cell_size * 0.90
+		return { "mesh": pcyl, "scale": Vector3.ONE, "rotation_degrees": Vector3.ZERO }
+
+	elif PartData.is_fluid_tank(part_type) or PartData.is_data_bridge(part_type):
+		var bm := BoxMesh.new()
+		bm.size = Vector3.ONE * cell_size * 0.84
 		return { "mesh": bm, "scale": Vector3.ONE, "rotation_degrees": Vector3.ZERO }
 
 	elif PartData.is_conveyor(part_type):

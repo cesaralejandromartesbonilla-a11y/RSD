@@ -8,6 +8,7 @@ class_name ModeSwitchMenu
 extends CanvasLayer
 
 signal mode_selected(target_mode: int)
+signal fuel_consumption_toggled(enabled: bool)
 
 # Modos correspondientes a SceneSetup.GameState
 const MODE_VEHICLE: int = 0
@@ -20,6 +21,7 @@ var _panel: PanelContainer
 var _btn_vehicle: Button
 var _btn_terrain: Button
 var _btn_drive: Button
+var _chk_fuel: CheckBox
 var _buttons: Dictionary = {}
 
 func _ready() -> void:
@@ -73,6 +75,20 @@ func _build_ui() -> void:
 	hbox.add_child(_btn_terrain)
 	hbox.add_child(_btn_drive)
 
+	var vsep := VSeparator.new()
+	hbox.add_child(vsep)
+
+	_chk_fuel = CheckBox.new()
+	_chk_fuel.name = "FuelConsumptionCheckBox"
+	_chk_fuel.text = "⛽ Consumo de combustible"
+	_chk_fuel.tooltip_text = "Activar/desactivar el consumo real de combustible en motores de combustión"
+	_chk_fuel.focus_mode = Control.FOCUS_NONE
+	_chk_fuel.button_pressed = false
+	_chk_fuel.toggled.connect(func(pressed: bool) -> void:
+		fuel_consumption_toggled.emit(pressed)
+	)
+	hbox.add_child(_chk_fuel)
+
 	_buttons[MODE_VEHICLE] = _btn_vehicle
 	_buttons[MODE_TERRAIN] = _btn_terrain
 	_buttons[MODE_DRIVE] = _btn_drive
@@ -102,6 +118,13 @@ func set_active_mode(mode: int) -> void:
 
 func get_active_mode() -> int:
 	return _active_mode
+
+func is_fuel_consumption_enabled() -> bool:
+	return _chk_fuel != null and _chk_fuel.button_pressed
+
+func set_fuel_consumption_enabled(enabled: bool) -> void:
+	if _chk_fuel != null:
+		_chk_fuel.set_pressed_no_signal(enabled)
 
 func toggle_build_modes() -> void:
 	if _active_mode == MODE_VEHICLE:
