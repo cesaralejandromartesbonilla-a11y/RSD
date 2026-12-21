@@ -4,6 +4,8 @@
 class_name HudTerrainBuild
 extends CanvasLayer
 
+const HudTerrainFloatingPanels = preload("res://map_editor/hud_terrain_floating_panels.gd")
+
 signal tool_selected(tool_idx: int)
 signal generate_requested()
 signal save_map_requested()
@@ -536,88 +538,24 @@ func _build_sculpt_floating_hud(base_sb: StyleBoxFlat) -> void:
 	_shortcuts_panel.add_child(_shortcuts_label)
 
 func _build_biome_floating_hud(base_sb: StyleBoxFlat) -> void:
-	var box_sb := base_sb.duplicate() as StyleBoxFlat
-	box_sb.border_width_top = 1
-	box_sb.set_border_width_all(1)
-	box_sb.set_corner_radius_all(6)
-	box_sb.content_margin_left = 8.0; box_sb.content_margin_right = 8.0
-	box_sb.content_margin_top = 8.0; box_sb.content_margin_bottom = 8.0
-
-	_biome_top_panel = PanelContainer.new()
-	_biome_top_panel.name = "BiomeTopLeftPanel"
-	_biome_top_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_biome_top_panel.offset_left = 14.0
-	_biome_top_panel.offset_top = 56.0
-	_biome_top_panel.add_theme_stylebox_override("panel", box_sb)
-	_biome_top_panel.visible = false
-	_bar_root.add_child(_biome_top_panel)
-
-	var b_vbox := VBoxContainer.new()
-	b_vbox.add_theme_constant_override("separation", 6)
-	_biome_top_panel.add_child(b_vbox)
-
-	for i in range(BiomeSplatMapScript.BIOME_LABELS.size()):
-		var b_idx: int = i
-		var btn := _make_aux_btn(BiomeSplatMapScript.BIOME_LABELS[i], func(): biome_type_selected.emit(b_idx))
-		btn.custom_minimum_size = Vector2(154, 30)
-		b_vbox.add_child(btn)
-		_biome_buttons.append(btn)
+	var res := HudTerrainFloatingPanels.build_biome_panel(
+		_bar_root, base_sb, Callable(self, "_make_aux_btn"),
+		func(b_idx: int): biome_type_selected.emit(b_idx)
+	)
+	_biome_top_panel = res["panel"]
+	_biome_buttons = res["buttons"]
 
 func _build_structure_catalog_hud(base_sb: StyleBoxFlat) -> void:
-	var box_sb := base_sb.duplicate() as StyleBoxFlat
-	box_sb.border_width_top = 1
-	box_sb.set_border_width_all(1)
-	box_sb.set_corner_radius_all(8)
-	box_sb.content_margin_left = 12.0; box_sb.content_margin_right = 12.0
-	box_sb.content_margin_top = 10.0; box_sb.content_margin_bottom = 10.0
-
-	_struct_feedback_btn = _make_aux_btn(STRUCTURE_LABELS[0], func(): toggle_structure_catalog())
-	_struct_feedback_btn.name = "StructureFeedbackBtn"
-	_struct_feedback_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_struct_feedback_btn.offset_left = -84.0
-	_struct_feedback_btn.offset_right = 84.0
-	_struct_feedback_btn.offset_bottom = -58.0
-	_struct_feedback_btn.offset_top = -90.0
-	_struct_feedback_btn.modulate = Color(0.55, 1.0, 0.78)
-	_struct_feedback_btn.visible = false
-	_bar_root.add_child(_struct_feedback_btn)
-
-	_struct_catalog_panel = PanelContainer.new()
-	_struct_catalog_panel.name = "StructureCatalogPanel"
-	_struct_catalog_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_struct_catalog_panel.offset_left = -280.0
-	_struct_catalog_panel.offset_right = 280.0
-	_struct_catalog_panel.offset_bottom = -96.0
-	_struct_catalog_panel.offset_top = -224.0
-	_struct_catalog_panel.add_theme_stylebox_override("panel", box_sb)
-	_struct_catalog_panel.visible = false
-	_bar_root.add_child(_struct_catalog_panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
-	_struct_catalog_panel.add_child(vbox)
-
-	var title := Label.new()
-	title.text = "📚 Catálogo de Estructuras ([1..7] | [Tab] cerrar)"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_color_override("font_color", Color(0.45, 0.95, 0.78))
-	vbox.add_child(title)
-
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	vbox.add_child(grid)
-
-	for i in range(STRUCTURE_LABELS.size()):
-		var p_idx: int = i
-		var sbtn := _make_aux_btn("[%d] %s" % [i + 1, STRUCTURE_LABELS[i]], func():
+	var res := HudTerrainFloatingPanels.build_structure_catalog_panel(
+		_bar_root, base_sb, STRUCTURE_LABELS, Callable(self, "_make_aux_btn"),
+		func(): toggle_structure_catalog(),
+		func(p_idx: int):
 			structure_preset_selected.emit(p_idx)
 			set_structure_catalog_open(false)
-		)
-		sbtn.custom_minimum_size = Vector2(126, 34)
-		grid.add_child(sbtn)
-		_struct_buttons.append(sbtn)
+	)
+	_struct_feedback_btn = res["feedback_btn"]
+	_struct_catalog_panel = res["panel"]
+	_struct_buttons = res["buttons"]
 
 func toggle_structure_catalog() -> void:
 	set_structure_catalog_open(not _struct_catalog_open)

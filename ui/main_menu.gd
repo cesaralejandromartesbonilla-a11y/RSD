@@ -10,10 +10,12 @@ signal vehicle_mode_requested()
 signal terrain_mode_requested()
 signal drive_mode_requested()
 signal fuel_consumption_toggled(enabled: bool)
+signal physics_mode_selected(mode: String)
 signal quit_requested()
 
 var _root: Control
 var _chk_fuel: CheckBox
+var _opt_physics: OptionButton
 
 func _ready() -> void:
 	layer = 30
@@ -29,6 +31,10 @@ func close() -> void:
 func set_fuel_consumption_enabled(enabled: bool) -> void:
 	if _chk_fuel != null:
 		_chk_fuel.set_pressed_no_signal(enabled)
+
+func set_physics_mode(mode: String) -> void:
+	if _opt_physics != null:
+		_opt_physics.select(1 if mode == "arcade" else 0)
 
 func _build_ui() -> void:
 	_root = Control.new()
@@ -131,10 +137,21 @@ func _build_ui() -> void:
 	options_panel.add_child(opt_row)
 
 	var phys_label := Label.new()
-	phys_label.text = "⚙️ Física: Simulación  (Arcade próx.)"
+	phys_label.text = "⚙️ Física:"
 	phys_label.add_theme_font_size_override("font_size", 13)
 	phys_label.add_theme_color_override("font_color", Color(0.68, 0.76, 0.88))
 	opt_row.add_child(phys_label)
+
+	_opt_physics = OptionButton.new()
+	_opt_physics.focus_mode = Control.FOCUS_NONE
+	_opt_physics.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_opt_physics.add_item("Simulación (Joints)", 0)
+	_opt_physics.add_item("Arcade (Trailmakers)", 1)
+	_opt_physics.select(0)
+	_opt_physics.item_selected.connect(func(idx: int) -> void:
+		physics_mode_selected.emit("arcade" if idx == 1 else "sim")
+	)
+	opt_row.add_child(_opt_physics)
 
 	var vsep := VSeparator.new()
 	opt_row.add_child(vsep)

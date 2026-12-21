@@ -25,6 +25,7 @@ const SurfaceMaterialDetectorScript = preload("res://driving/surface_material_de
 const RoadNodeEditorScript = preload("res://map_editor/road_node_editor.gd")
 const RaceGateBuilderScript = preload("res://map_editor/race_gate_builder.gd")
 const RaceTimerHudScript = preload("res://driving/race_timer_hud.gd")
+const TerrainTactileQueueScript = preload("res://map_editor/terrain_tactile_queue.gd")
 
 enum TerrainTool { SCULPT = 0, ROAD = 1, MINERALS = 2, GENERATE = 3, BIOME = 4 }
 const ORE_DISPLAY_NAMES := { &"iron_ore": "Hierro", &"copper_ore": "Cobre", &"coal": "Carbón" }
@@ -46,8 +47,9 @@ var _active_biome_dabs: Array[Dictionary] = []
 var _selected_biome_idx: int = 0
 var _smooth_strength: float = 0.35
 var tactile_delay_enabled: bool = true
-var _tactile_queue: Array[Dictionary] = []
-var _tactile_last_ready_ms: int = 0
+var _tactile := TerrainTactileQueueScript.new()
+var _tactile_queue: Array[Dictionary]:
+	get: return _tactile.queue
 const TACTILE_BASE_DELAY_MS: int = 420
 const TACTILE_STEP_DELAY_MS: int = 95
 var _previews = null
@@ -845,52 +847,18 @@ func set_tactile_delay_enabled(enabled: bool) -> void:
 		_hud.set_tactile_delay_state(enabled)
 
 func flush_tactile_queue() -> void:
-	while not _tactile_queue.is_empty():
-		var item: Dictionary = _tactile_queue.pop_front()
-		_apply_tactile_item(item)
+	_tactile.flush(Callable(self, "_apply_tactile_item"))
 	_commit_voxel_sculpt_stroke()
 	_commit_biome_stroke()
 
 func _clear_tactile_queue() -> void:
-	for item in _tactile_queue:
-		var m = item.get("marker")
-		if m != null and is_instance_valid(m):
-			if m.get_parent(): m.get_parent().remove_child(m)
-			m.free()
-	_tactile_queue.clear()
-	_tactile_last_ready_ms = 0
+	_tactile.clear()
 
 func _enqueue_tactile_dab(item: Dictionary, color: Color) -> void:
-	var now_ms := Time.get_ticks_msec()
-	var ready_ms: int = maxi(now_ms + TACTILE_BASE_DELAY_MS, _tactile_last_ready_ms + TACTILE_STEP_DELAY_MS)
-	_tactile_last_ready_ms = ready_ms
-	item["ready_msec"] = ready_ms
-	if _world_root != null:
-		var mi := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		var r: float = float(item.get("radius", 6.0))
-		cyl.top_radius = r
-		cyl.bottom_radius = r
-		cyl.height = 0.08
-		cyl.radial_segments = 24
-		mi.mesh = cyl
-		mi.position = Vector3(item["pos"]) + Vector3(0.0, 0.14, 0.0)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(color.r, color.g, color.b, 0.40)
-		mat.emission_enabled = true
-		mat.emission = Color(color.r, color.g, color.b)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mi.material_override = mat
-		_world_root.add_child(mi)
-		item["marker"] = mi
-	_tactile_queue.append(item)
+	_tactile.enqueue(item, color, _world_root)
 
 func _apply_tactile_item(item: Dictionary) -> void:
-	var m = item.get("marker")
-	if m != null and is_instance_valid(m):
-		if m.get_parent(): m.get_parent().remove_child(m)
-		m.free()
+	_tactile.free_marker(item)
 	if str(item.get("kind", "")) == "biome":
 		_apply_biome_dab_now(Vector3(item["pos"]), float(item["radius"]), int(item["biome_idx"]))
 	else:
@@ -947,16 +915,9 @@ func _rebuild_roads_and_embankments() -> void:
 	if _chunk_manager: _chunk_manager.set_road_curves(curves)
 
 func _process(delta: float) -> void:
-	if not _tactile_queue.is_empty():
-		var now_ms := Time.get_ticks_msec()
-		var did_apply := false
-		while not _tactile_queue.is_empty() and now_ms >= int(_tactile_queue[0]["ready_msec"]):
-			var item: Dictionary = _tactile_queue.pop_front()
-			_apply_tactile_item(item)
-			did_apply = true
-		if did_apply and _tactile_queue.is_empty() and not _is_sculpt_dragging:
-			_commit_voxel_sculpt_stroke()
-			_commit_biome_stroke()
+	if _tactile.poll_due(Callable(self, "_apply_tactile_item")) and _tactile.is_empty() and not _is_sculpt_dragging:
+		_commit_voxel_sculpt_stroke()
+		_commit_biome_stroke()
 	if is_active and _cam_ctrl:
 		_cam_ctrl.process_pan(delta)
 		if use_voxel_terrain and _voxel_manager:

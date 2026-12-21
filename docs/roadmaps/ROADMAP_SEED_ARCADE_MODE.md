@@ -6,7 +6,8 @@
 > 1. `refactor/project-sanitization` *(Objetivo 1 — Prioridad #1)*
 > 2. `feature/arcade-mode-trailmakers` *(Objetivo 2 — después del saneamiento)*
 >
-> **Referencia de diseño:** ***Trailmakers*** (extracción de principios físicos, ergonomía y *game feel* arcade — **sin copiar assets comerciales**).
+> **Referencia de diseño:** ***Trailmakers*** (extracción de principios físicos, ergonomía y *game feel* arcade — **sin copiar assets comerciales**).  
+> **Contrato de diferencias entre modos:** [`SIM_VS_ARCADE_CONTRACT.md`](SIM_VS_ARCADE_CONTRACT.md) *(mismos bloques y mismo plano `.rsd`, distinto intérprete físico)*.
 
 ---
 

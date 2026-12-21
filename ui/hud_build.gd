@@ -5,6 +5,8 @@
 class_name HudBuild
 extends CanvasLayer
 
+const HudBuildBars = preload("res://ui/hud_build_bars.gd")
+
 const PartData = preload("res://core/part_data.gd")
 const PartRegistryScript = preload("res://core/part_registry.gd")
 
@@ -318,24 +320,9 @@ func _build_ui() -> void:
 	_rebuild_recent_parts_grid()
 
 	# ── Recuadro de 3 herramientas agrupadas (Cablear / Cadena-Oruga / Config) ─
-	_link_tools_panel = PanelContainer.new()
-	_link_tools_panel.name = "LinkToolsSubBar"
-	_link_tools_panel.visible = false
-	var st_lt := StyleBoxFlat.new()
-	st_lt.bg_color = Color(0.08, 0.10, 0.14, 0.92)
-	st_lt.border_color = Color(0.20, 0.70, 0.85, 0.75)
-	st_lt.set_border_width_all(1)
-	st_lt.set_corner_radius_all(6)
-	st_lt.content_margin_left = 8.0
-	st_lt.content_margin_right = 8.0
-	st_lt.content_margin_top = 4.0
-	st_lt.content_margin_bottom = 4.0
-	_link_tools_panel.add_theme_stylebox_override("panel", st_lt)
-	sel_center.add_child(_link_tools_panel)
-
-	var lt_hbox := HBoxContainer.new()
-	lt_hbox.add_theme_constant_override("separation", 6)
-	_link_tools_panel.add_child(lt_hbox)
+	var _lt_bar := HudBuildBars.create_subbar_panel(sel_center, "LinkToolsSubBar", Color(0.20, 0.70, 0.85, 0.75))
+	_link_tools_panel = _lt_bar["panel"]
+	var lt_hbox: HBoxContainer = _lt_bar["hbox"]
 
 	var link_defs := [
 		{ "mode": 3, "label": "🔌 Cablear",      "color": Color(0.15, 0.75, 0.85) },
@@ -355,24 +342,9 @@ func _build_ui() -> void:
 		_link_tool_buttons[m_id] = lbtn
 
 	# ── Recuadro de 3 herramientas agrupadas para Moldear (Extensor / Cincel / Espejo) ─
-	_mold_tools_panel = PanelContainer.new()
-	_mold_tools_panel.name = "MoldToolsSubBar"
-	_mold_tools_panel.visible = false
-	var st_mt := StyleBoxFlat.new()
-	st_mt.bg_color = Color(0.08, 0.10, 0.14, 0.92)
-	st_mt.border_color = Color(0.20, 0.75, 0.45, 0.75)
-	st_mt.set_border_width_all(1)
-	st_mt.set_corner_radius_all(6)
-	st_mt.content_margin_left = 8.0
-	st_mt.content_margin_right = 8.0
-	st_mt.content_margin_top = 4.0
-	st_mt.content_margin_bottom = 4.0
-	_mold_tools_panel.add_theme_stylebox_override("panel", st_mt)
-	sel_center.add_child(_mold_tools_panel)
-
-	var mt_hbox := HBoxContainer.new()
-	mt_hbox.add_theme_constant_override("separation", 6)
-	_mold_tools_panel.add_child(mt_hbox)
+	var _mt_bar := HudBuildBars.create_subbar_panel(sel_center, "MoldToolsSubBar", Color(0.20, 0.75, 0.45, 0.75))
+	_mold_tools_panel = _mt_bar["panel"]
+	var mt_hbox: HBoxContainer = _mt_bar["hbox"]
 
 	var mold_defs := [
 		{ "mode": 1, "label": "🟢 Extensor", "color": Color(0.15, 0.70, 0.35) },
@@ -414,24 +386,9 @@ func _build_ui() -> void:
 	mt_hbox.add_child(mold_rot_btn)
 
 	# ── Recuadro de 3 herramientas agrupadas para Inspección (Viento / Centrar / Chequeos) ─
-	_inspect_tools_panel = PanelContainer.new()
-	_inspect_tools_panel.name = "InspectToolsSubBar"
-	_inspect_tools_panel.visible = false
-	var st_it := StyleBoxFlat.new()
-	st_it.bg_color = Color(0.08, 0.10, 0.14, 0.92)
-	st_it.border_color = Color(0.45, 0.65, 0.90, 0.75)
-	st_it.set_border_width_all(1)
-	st_it.set_corner_radius_all(6)
-	st_it.content_margin_left = 8.0
-	st_it.content_margin_right = 8.0
-	st_it.content_margin_top = 4.0
-	st_it.content_margin_bottom = 4.0
-	_inspect_tools_panel.add_theme_stylebox_override("panel", st_it)
-	sel_center.add_child(_inspect_tools_panel)
-
-	var it_hbox := HBoxContainer.new()
-	it_hbox.add_theme_constant_override("separation", 6)
-	_inspect_tools_panel.add_child(it_hbox)
+	var _it_bar := HudBuildBars.create_subbar_panel(sel_center, "InspectToolsSubBar", Color(0.45, 0.65, 0.90, 0.75))
+	_inspect_tools_panel = _it_bar["panel"]
+	var it_hbox: HBoxContainer = _it_bar["hbox"]
 
 	var inspect_defs := [
 		{ "id": "wind",   "label": "🌬️ Viento [V]",   "color": Color(0.30, 0.70, 0.80) },

@@ -48,3 +48,17 @@
 2. Completar el test empírico reproducible (`tests/physical/test_traction_and_stability.gd`) que mida `slip_ratio`, velocidad lineal vs $\omega \cdot r$ y vibración vertical/angular durante `5.0s` de aceleración continua.
 3. Recuperar la potencia máxima útil sin sacrificar estabilidad sobre el prototipo de `drive_controller.gd:570-593`.
 4. Desarrollar la alternativa desacoplada en la rama semilla [`feature/arcade-driving-mode`](../roadmaps/ROADMAP_SEED_ARCADE_MODE.md).
+
+---
+
+## 5. Observaciones de Prueba Manual (`feature/arcade-mode-trailmakers`, 2026-12-20)
+
+Tras fijar **Jolt Physics** en `project.godot` y modularizar `driving/` (`SimDriveBackend` + primer prototipo `ArcadeDriveBackend`):
+
+1. **Modo Simulación — "Tick" en ruedas direccionales:**
+   - **Síntoma:** Las ruedas delanteras direccionales presentan un pequeño *tick* / oscilación visible al conducir en modo Simulación bajo Jolt Physics.
+   - **Sospechosos directos en código:**
+     - `SimDriveBackend.apply_steering()` (`driving/backends/sim_drive_backend.gd:55-68`): el auto-centrado aplica `vel = angulo_actual * return_speed` (`8.0`) con `PARAM_MOTOR_MAX_IMPULSE = 1500.0` sin escalado por `delta` ni amortiguamiento, y con zona muerta fija de `0.01 rad` (~`0.57°`).
+     - En Jolt Physics, un impulso máximo de `1500.0` constante por tick de `60 Hz` sobre la mangueta (`Knuckle_mass = 12 kg`) puede sobrecorregir el ángulo alrededor de `±0.01 rad` generando un *tick* cíclico (coincide con la hipótesis histórica `#1` de `scale_steer_impulse_by_tick` resguardada en el stash `round6-experimental-driving-flags`).
+     - También revisar la interacción del `basis.get_euler().y` local cuando la suspensión `SuspHub` oscila verticalmente.
+   - **Estado:** Documentado para aislar y corregir sobre `SimDriveBackend` con medición de oscilación angular en el test físico.
