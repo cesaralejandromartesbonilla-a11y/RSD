@@ -38,9 +38,19 @@ Ambas ramas principales de Primera Ronda ya fueron desarrolladas, revisadas y fu
 
 ## 2. Foco Crítico #1: Problema Físico de Tracción y Vibración (`PHYSICS_TRACTION_JITTER_ISSUE`)
 
-> **Importante para el siguiente agente:** No tratar esto como un bug visual ni como un ajuste aislado de números. Afecta a la interacción completa entre `VehicleSpawner`, `DriveController`, `SurfaceMaterialDetector` y el solver de física a 60 Hz.
+> **Actualización Post-Ronda 6:** Ya se identificó la causa principal y existe un **prototipo de mitigación** en el *working tree* en [`driving/drive_controller.gd`](../../driving/drive_controller.gd) (`L570–L593`), además de dos auditorías empíricas de motor físico ([`ROUND6_SPRING_JOLT_VS_GODOT.md`](ROUND6_SPRING_JOLT_VS_GODOT.md) y [`ROUND6_VELOCITY_SWEEP.md`](ROUND6_VELOCITY_SWEEP.md)).
 
-### Síntomas Reportados
+### Hallazgos Clave Confirmados
+1. **Prototipo en `driving/drive_controller.gd:570-593`:**
+   - El control de patinaje relativo al suelo (`use_slip_control`, radios reales `_wheel_real_radii`) mitiga en gran parte el "efecto hielo" y la vibración, **a costa de perder gran parte de la potencia máxima posible** (pendiente recalibrar entrega de potencia/velocidad).
+2. **Motor de física (`ROUND6_SPRING_JOLT_VS_GODOT.md` y `ROUND6_VELOCITY_SWEEP.md`):**
+   - **GodotPhysics:** el muelle `Generic6DOFJoint3D` no aplica fuerza elástica apreciable y a `≥ 40 m/s` colapsa (guiñada `3.9–7.6 rad/s`).
+   - **Jolt Physics:** el muelle escala correctamente con `1/k` y es estable a `20–83 m/s`, pero queda saturado por `physics/jolt_physics_3d/limits/max_angular_velocity = 47.12 rad/s` (~16.5 m/s con `r=0.35 m`).
+3. **Dos Conclusiones Estratégicas:**
+   - **Sostenibilidad / Refactorización:** Hace falta desacoplar módulos monolíticos y eliminar duplicación de funciones/código antes de seguir creciendo.
+   - **Variante Arcade:** Gran parte de la fragilidad proviene de intentar simular *todo* con físicas multi-joint rígidas; por ello se abre la hoja de ruta semilla [`ROADMAP_SEED_ARCADE_MODE.md`](../roadmaps/ROADMAP_SEED_ARCADE_MODE.md) para un modo de conducción Arcade coexistiendo con el modo Simulación.
+
+### Síntomas Reportados (Histórico)
 1. **"Efecto hielo" al acelerar:** El vehículo patina con exceso de potencia y muy poca tracción real contra el suelo.
 2. **Vibración/oscilación severa tras ~3 segundos:** Después de ~3s de aceleración continua, toda la estructura del vehículo empieza a vibrar fuertemente.
 
@@ -82,11 +92,14 @@ Al investigar [`driving/drive_controller.gd`](../../driving/drive_controller.gd)
 2. **Casos Límite de Road Tool 2.0 (Bloque B):**
    - Ajuste fino de puentes en zonas muy bajas, serpentinas en laderas extremas y transición involuntaria túnel $\to$ puente cuando la excavación Voxel perfora techos delgados.
 
-### C. Deuda Técnica, Modularidad y CI (Transversal)
-1. **Refactorización Modular ($\le 300$ líneas por responsabilidad, Regla Global 4):**
-   - Scripts de vehículo/núcleo que superaron el umbral: `building/build_mode.gd` (1,646), `driving/vehicle_spawner.gd` (1,389), `core/part_mesh_factory.gd` (1,235), `ui/hud_build.gd` (783), `core/vehicle_graph.gd` (765), `scenes/scene_setup.gd` (755), `driving/drive_controller.gd` (722), `core/part_data.gd` (487), `core/meshes/suspension_mesh_builder.gd` (466).
+### C. Deuda Técnica, Refactorización y Nuevo Modo Arcade (Transversal / Prioridad Alta)
+1. **Refactorización Modular y Anti-Duplicación ($\le 300$ líneas por responsabilidad, Regla Global 4):**
+   - Consolidar funciones duplicadas y extraer contratos compartidos antes de ampliar mecánicas (especialmente en `driving/` para soportar ambos modos de conducción sin duplicar lógica).
+   - Scripts de vehículo/núcleo que superaron el umbral: `building/build_mode.gd` (1,646), `driving/vehicle_spawner.gd` (1,389+), `core/part_mesh_factory.gd` (1,235), `ui/hud_build.gd` (783), `core/vehicle_graph.gd` (765), `scenes/scene_setup.gd` (755), `driving/drive_controller.gd` (722+), `core/part_data.gd` (487), `core/meshes/suspension_mesh_builder.gd` (466).
    - Scripts de editor de terreno que superaron el umbral: `map_editor/terrain_build_mode.gd` (1,032), `map_editor/hud_terrain_build.gd` (929), `map_editor/road_v3_builder.gd` (708), `map_editor/road_network_tool.gd` (674), `map_editor/road_bridge_builder.gd` (481), `map_editor/voxel_terrain_manager.gd` (478).
-2. **Cobertura de CI / Tests:**
+2. **Variante de Modo de Conducción Arcade (Nueva Semilla):**
+   - Borrador creado en [`docs/roadmaps/ROADMAP_SEED_ARCADE_MODE.md`](../roadmaps/ROADMAP_SEED_ARCADE_MODE.md) para implementar un backend de conducción simplificado (sin cadenas multi-joint frágiles) que reutilice `VehicleGraph`, `PowertrainSolver` y `SurfaceMaterialDetector`.
+3. **Cobertura de CI / Tests:**
    - Integrar `tests/physical/test_*.gd` en `tests/run_all_tests.ps1` para que corran juntos por defecto.
    - Estabilizar o añadir guard headless para `tests/test_voxel_brushes.gd:208` bajo renderizador `dummy`.
 

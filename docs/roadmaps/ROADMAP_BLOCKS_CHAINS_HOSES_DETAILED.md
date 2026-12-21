@@ -146,11 +146,12 @@
 - [ ] **Integración Vehículo ↔ Estación/Refinería Fija del Mapa:** Conectar los ductos `ITEM_DUCT` y puertos de manguera con la estación fija de descarga/refinería pendiente en la Ronda 2 del Editor de Terreno.
 - [ ] **Fidelidad Anatómica de Bloques Estructurales Restantes:** Completar la renovación visual PBR/ORM de cabinas, vigas de chasis y carenados que aún conservan geometría MVP en `PartMeshFactory`.
 
-### 2. Estabilización Física (Rama Dedicada)
-- [ ] **Rama dedicada de físicas (`PHYSICS_TRACTION_JITTER_ISSUE.md`):** Resolver baja tracción ("efecto hielo") por sobrepar sin límite $\mu \cdot N$ y vibración/resonancia en joints tras ~3s de aceleración (`tests/physical/test_traction_and_stability.gd`), calibrando `DriveController` y masas de `Chassis` / `SuspHub` / `Knuckle` / `Wheel`.
+### 2. Estabilización Física y Nueva Variante Arcade
+- [ ] **Rama dedicada de físicas (`PHYSICS_TRACTION_JITTER_ISSUE.md`):** Prototipo `use_slip_control` en `driving/drive_controller.gd:570-593` mitiga en gran parte el efecto hielo y la vibración, pero **pierde potencia máxima**. Auditorías Ronda 6 confirman que el muelle `Generic6DOFJoint3D` funciona en Jolt (`1/k`) y no en GodotPhysics (`ROUND6_SPRING_JOLT_VS_GODOT.md`), y que Jolt es estable a `20–83 m/s` aunque limitado por `max_angular_velocity = 47.12 rad/s` (`ROUND6_VELOCITY_SWEEP.md`).
+- [ ] **Variante de Modo Arcade (`docs/roadmaps/ROADMAP_SEED_ARCADE_MODE.md`):** Borrador semilla para un modo de conducción simplificado (sin cadenas multi-joint frágiles) coexistiendo con el modo simulación física mediante contratos compartidos.
 
-### 3. Deuda Técnica, Modularidad y Calidad (Detectado en Revisión)
-- [ ] **Refactorización Modular (< 300 líneas, Regla Global 4):** Extraer responsabilidades de los scripts monolíticos que superaron el umbral durante la ronda:
+### 3. Deuda Técnica, Refactorización Sostenible y Calidad (Detectado en Revisión)
+- [ ] **Auditoría de duplicación y Refactorización Modular (< 300 líneas, Regla Global 4):** Eliminar funciones duplicadas y extraer responsabilidades de los scripts monolíticos antes/durante la expansión del modo Arcade:
   - `building/build_mode.gd` (1,646 líneas)
   - `driving/vehicle_spawner.gd` (1,389 líneas)
   - `core/part_mesh_factory.gd` (1,235 líneas)
