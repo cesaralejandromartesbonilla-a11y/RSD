@@ -15,6 +15,7 @@ const RaceTimerHudScript = preload("res://driving/race_timer_hud.gd")
 const SceneSetupCamera = preload("res://scenes/scene_setup_camera.gd")
 const SceneSetupWorld = preload("res://scenes/scene_setup_world.gd")
 const SceneSetupSignals = preload("res://scenes/scene_setup_signals.gd")
+const UserPreferences = preload("res://core/user_preferences.gd")
 
 enum GameState { BUILD, CATALOG, DRIVE, BLUEPRINT, BUILD_TERRAIN, MAIN_MENU }
 var _state: GameState = GameState.MAIN_MENU
@@ -97,6 +98,12 @@ func _ready() -> void:
 	_main_menu.physics_mode_selected.connect(_on_physics_mode_selected)
 	_main_menu.quit_requested.connect(func() -> void: get_tree().quit())
 
+	var saved_mode := UserPreferences.load_physics_mode()
+	if _vehicle_spawner != null and "physics_mode" in _vehicle_spawner:
+		_vehicle_spawner.set("physics_mode", saved_mode)
+	if _main_menu != null and _main_menu.has_method("set_physics_mode"):
+		_main_menu.call("set_physics_mode", saved_mode)
+
 	SceneSetupSignals.connect_all(self, _build_mode, _hud, _catalog, _blueprint_dialog)
 	_enter_main_menu()
 	print("[SceneSetup] ✅ Listo — estado: MAIN_MENU")
@@ -127,9 +134,10 @@ func _toggle_shortcuts() -> void:
 		_shortcuts_dialog.toggle_dialog()
 
 func _on_physics_mode_selected(mode: String) -> void:
+	UserPreferences.save_physics_mode(mode)
 	if _vehicle_spawner != null and "physics_mode" in _vehicle_spawner:
 		_vehicle_spawner.set("physics_mode", mode)
-	print("[SceneSetup] ⚙️ Modo físico seleccionado: %s" % mode)
+	print("[SceneSetup] ⚙️ Modo físico seleccionado (persistido): %s" % mode)
 
 func _on_fuel_consumption_toggled(enabled: bool) -> void:
 	var vg := get_node_or_null("/root/VehicleGraph")

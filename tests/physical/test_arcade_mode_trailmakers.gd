@@ -110,6 +110,16 @@ func _run_arcade_validation() -> void:
 	var yaw_turn: float = absf(chassis.global_transform.basis.get_euler().y)
 	assert(yaw_turn > 0.25, "Dirección Arcade debe girar claramente (yaw=%.2f rad)" % yaw_turn)
 
+	# 5b. Verificar partículas de derrape y flag is_drifting/is_airborne presentes
+	var has_drift_fx := false
+	for ws in ctrl.backend.wheel_specs:
+		var dfx = ws.get("drift_fx")
+		if dfx is CPUParticles3D:
+			has_drift_fx = true
+			break
+	assert(has_drift_fx, "Arcade debe adjuntar CPUParticles3D de derrape por rueda")
+	assert(not bool(ctrl.backend.is_airborne), "Vehículo apoyado debe reportar is_airborne=false")
+
 	print("================================================================================")
 	print("[TEST-FISICO:EXITO] Modo Arcade (Trailmakers) — Cuerpo Único + RayCast")
 	print("- Evento: Asentamiento, aceleración recta 2.0s, frenado 1.0s y giro 1.2s")
