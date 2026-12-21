@@ -10,13 +10,15 @@ const VehicleValidator = preload("res://core/vehicle_validator.gd")
 const VehicleChecksDialogScript = preload("res://ui/vehicle_checks_dialog.gd")
 const ShortcutsDialogScript = preload("res://ui/shortcuts_dialog.gd")
 const ModeSwitchMenuScript = preload("res://ui/mode_switch_menu.gd")
+const MainMenuScript = preload("res://ui/main_menu.gd")
 const TerrainBuildModeScript = preload("res://map_editor/terrain_build_mode.gd")
 const RaceTimerHudScript = preload("res://driving/race_timer_hud.gd")
 
 # ─── Estados ───────────────────────────────────────────────────────────────────
-enum GameState { BUILD, CATALOG, DRIVE, BLUEPRINT, BUILD_TERRAIN }
-var _state: GameState = GameState.BUILD
+enum GameState { BUILD, CATALOG, DRIVE, BLUEPRINT, BUILD_TERRAIN, MAIN_MENU }
+var _state: GameState = GameState.MAIN_MENU
 var _pending_drive_override: bool = false
+var _menu_cam_angle: float = 0.0
 
 # ─── Configuración ─────────────────────────────────────────────────────────────
 @export var grid_cell_size: float = 1.0
@@ -32,6 +34,7 @@ var _blueprint_dialog:  Node    = null   # BlueprintDialog (CanvasLayer)
 var _vehicle_checks_dialog: Node = null  # VehicleChecksDialog (CanvasLayer)
 var _shortcuts_dialog:  Node    = null   # ShortcutsDialog (CanvasLayer)
 var _mode_switch_menu:  Node    = null   # ModeSwitchMenu (CanvasLayer)
+var _main_menu:         Node    = null   # MainMenu (CanvasLayer)
 var _terrain_build_mode: Node3D = null   # TerrainBuildMode (Node3D)
 var _race_timer_hud = null               # RaceTimerHud (CanvasLayer)
 var _world_container:   Node3D  = null   # Contenedor persistente de terreno y carreteras
@@ -56,9 +59,10 @@ func _ready() -> void:
 	_setup_shortcuts_dialog()
 	_setup_terrain_build_mode()
 	_setup_mode_switch_menu()
+	_setup_main_menu()
 	_connect_signals()
-	_enter_build()
-	print("[SceneSetup] ✅ Listo — estado: BUILD")
+	_enter_main_menu()
+	print("[SceneSetup] ✅ Listo — estado: MAIN_MENU")
 
 # ─── Piso ──────────────────────────────────────────────────────────────────────
 func _setup_floor() -> void:
@@ -161,16 +165,33 @@ func _setup_mode_switch_menu() -> void:
 	_mode_switch_menu.name = "ModeSwitchMenu"
 	add_child(_mode_switch_menu)
 	_mode_switch_menu.mode_selected.connect(_on_mode_switch_requested)
+	if _mode_switch_menu.has_signal("main_menu_requested"):
+		_mode_switch_menu.main_menu_requested.connect(_enter_main_menu)
 	if _mode_switch_menu.has_signal("fuel_consumption_toggled"):
-		_mode_switch_menu.fuel_consumption_toggled.connect(func(enabled: bool) -> void:
-			var vg := get_node_or_null("/root/VehicleGraph")
-			if vg != null and "fuel_consumption_enabled" in vg:
-				vg.set("fuel_consumption_enabled", enabled)
-			if _vehicle_spawner != null and _vehicle_spawner.get("drive_controller") != null:
-				var dc = _vehicle_spawner.get("drive_controller")
-				if dc != null and "fuel_consumption_enabled" in dc:
-					dc.set("fuel_consumption_enabled", enabled)
-		)
+		_mode_switch_menu.fuel_consumption_toggled.connect(_on_fuel_consumption_toggled)
+
+func _setup_main_menu() -> void:
+	_main_menu = MainMenuScript.new()
+	_main_menu.name = "MainMenu"
+	add_child(_main_menu)
+	_main_menu.vehicle_mode_requested.connect(_enter_build)
+	_main_menu.terrain_mode_requested.connect(_enter_build_terrain)
+	_main_menu.drive_mode_requested.connect(_try_enter_drive)
+	_main_menu.fuel_consumption_toggled.connect(_on_fuel_consumption_toggled)
+	_main_menu.quit_requested.connect(func() -> void: get_tree().quit())
+
+func _on_fuel_consumption_toggled(enabled: bool) -> void:
+	var vg := get_node_or_null("/root/VehicleGraph")
+	if vg != null and "fuel_consumption_enabled" in vg:
+		vg.set("fuel_consumption_enabled", enabled)
+	if _vehicle_spawner != null and _vehicle_spawner.get("drive_controller") != null:
+		var dc = _vehicle_spawner.get("drive_controller")
+		if dc != null and "fuel_consumption_enabled" in dc:
+			dc.set("fuel_consumption_enabled", enabled)
+	if _mode_switch_menu != null and _mode_switch_menu.has_method("set_fuel_consumption_enabled"):
+		_mode_switch_menu.call("set_fuel_consumption_enabled", enabled)
+	if _main_menu != null and _main_menu.has_method("set_fuel_consumption_enabled"):
+		_main_menu.call("set_fuel_consumption_enabled", enabled)
 
 func _setup_terrain_build_mode() -> void:
 	_world_container = Node3D.new()
@@ -455,7 +476,41 @@ func _input(event: InputEvent) -> void:
 				_drive_cam_dist = clampf(_drive_cam_dist + 0.6, _drive_cam_min_dist, _drive_cam_max_dist)
 
 # ─── Transiciones de estado ───────────────────────────────────────────────────
+func _enter_main_menu() -> void:
+	_cleanup_all_spawned_resources()
+	if _vehicle_checks_dialog != null and _vehicle_checks_dialog.visible:
+		_vehicle_checks_dialog.close()
+	if _shortcuts_dialog != null and _shortcuts_dialog.visible:
+		_shortcuts_dialog.close()
+	if _catalog != null and _catalog.has_method("close") and _catalog.visible:
+		_catalog.call("close")
+	_state = GameState.MAIN_MENU
+	_pending_drive_override = false
+	_drive_target = null
+	if _terrain_build_mode and _terrain_build_mode.has_method("deactivate"):
+		_terrain_build_mode.call("deactivate")
+	if _vehicle_spawner and _vehicle_spawner.has_method("despawn"):
+		_vehicle_spawner.call("despawn")
+	if _build_mode:
+		_build_mode.visible = false
+		_build_mode.process_mode = Node.PROCESS_MODE_DISABLED
+	if _hud:
+		_hud.visible = false
+	if _race_timer_hud:
+		_race_timer_hud.reset_and_hide()
+	if _mode_switch_menu:
+		_mode_switch_menu.visible = false
+	_set_generated_world_active(false)
+	_set_workshop_floor_enabled(true)
+	if _main_menu and _main_menu.has_method("open"):
+		_main_menu.call("open")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
 func _enter_build() -> void:
+	if _main_menu and _main_menu.has_method("close"):
+		_main_menu.call("close")
+	if _mode_switch_menu:
+		_mode_switch_menu.visible = true
 	_cleanup_all_spawned_resources()
 	_state = GameState.BUILD
 	_pending_drive_override = false
@@ -496,6 +551,10 @@ func _enter_build() -> void:
 		_hud.visible = true
 
 func _enter_build_terrain() -> void:
+	if _main_menu and _main_menu.has_method("close"):
+		_main_menu.call("close")
+	if _mode_switch_menu:
+		_mode_switch_menu.visible = true
 	_cleanup_all_spawned_resources()
 	if _vehicle_checks_dialog != null and _vehicle_checks_dialog.visible:
 		_vehicle_checks_dialog.close()
@@ -551,7 +610,11 @@ func _try_enter_drive() -> void:
 		_shortcuts_dialog.close()
 	if not VehicleGraph.is_valid():
 		push_warning("[SceneSetup] Vehículo vacío — no se puede conducir")
-		if _state == GameState.BUILD_TERRAIN:
+		if _state == GameState.MAIN_MENU:
+			_enter_build()
+			if _hud and _hud.has_method("show_warning"):
+				_hud.call("show_warning", "⚠ Coloca al menos una pieza primero", true)
+		elif _state == GameState.BUILD_TERRAIN:
 			if _terrain_build_mode and _terrain_build_mode.get("_hud"):
 				_terrain_build_mode.get("_hud").call("set_info_text", "⚠️ Construye un vehículo en el Taller [F1] primero antes de conducir")
 			if _mode_switch_menu and _mode_switch_menu.has_method("set_active_mode"):
@@ -559,6 +622,10 @@ func _try_enter_drive() -> void:
 		elif _hud and _hud.has_method("show_warning"):
 			_hud.call("show_warning", "⚠ Coloca al menos una pieza primero", true)
 		return
+	if _main_menu and _main_menu.has_method("close"):
+		_main_menu.call("close")
+	if _mode_switch_menu:
+		_mode_switch_menu.visible = true
 
 	# Etapa previa a liberar el vehículo ("déjame fallar y repetir"):
 	# Si hay engranajes o ruedas sin eje, o piezas sueltas, advertimos pero NO podamos ni bloqueamos.
@@ -700,6 +767,12 @@ func _attach_drive_camera(target: Node3D) -> void:
 		_camera.look_at(target_pos, Vector3.UP)
 
 func _process(delta: float) -> void:
+	if _state == GameState.MAIN_MENU:
+		if _camera != null:
+			_menu_cam_angle += delta * 0.14
+			_camera.global_position = Vector3(sin(_menu_cam_angle) * 14.0, 7.5, cos(_menu_cam_angle) * 14.0)
+			_camera.look_at(Vector3(0.0, 0.8, 0.0), Vector3.UP)
+		return
 	if _state != GameState.DRIVE or _drive_target == null or _camera == null:
 		return
 	var target_pos := _drive_target.global_position + Vector3(0.0, 0.8, 0.0)

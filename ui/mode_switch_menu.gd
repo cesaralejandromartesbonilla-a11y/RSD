@@ -9,6 +9,7 @@ extends CanvasLayer
 
 signal mode_selected(target_mode: int)
 signal fuel_consumption_toggled(enabled: bool)
+signal main_menu_requested()
 
 # Modos correspondientes a SceneSetup.GameState
 const MODE_VEHICLE: int = 0
@@ -66,6 +67,20 @@ func _build_ui() -> void:
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 6)
 	_panel.add_child(hbox)
+
+	var btn_menu := Button.new()
+	btn_menu.name = "MainMenuButton"
+	btn_menu.text = "⬅ Menú"
+	btn_menu.tooltip_text = "Volver al menú principal"
+	btn_menu.focus_mode = Control.FOCUS_NONE
+	btn_menu.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn_menu.custom_minimum_size = Vector2(84, 32)
+	btn_menu.pressed.connect(func() -> void: main_menu_requested.emit())
+	_apply_button_style(btn_menu, false, -1)
+	hbox.add_child(btn_menu)
+
+	var vsep_menu := VSeparator.new()
+	hbox.add_child(vsep_menu)
 
 	_btn_vehicle = _create_mode_button("🚗 Vehículo", MODE_VEHICLE, "Modo Taller: Construcción de vehículos por micro-voxeles")
 	_btn_terrain = _create_mode_button("🗺️ Terreno", MODE_TERRAIN, "Modo Editor de Mapas: Trazado de carreteras y relieve (F5)")
