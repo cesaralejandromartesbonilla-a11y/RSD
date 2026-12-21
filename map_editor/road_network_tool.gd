@@ -7,6 +7,8 @@
 class_name RoadNetworkTool
 extends RefCounted
 
+const RoadNetworkIO = preload("res://map_editor/road_network_io.gd")
+
 const InertialRoadGeneratorScript = preload("res://map_editor/inertial_road_generator.gd")
 const RoadMeshBuilderScript = preload("res://map_editor/road_mesh_builder.gd")
 const RoadV3BuilderScript = preload("res://map_editor/road_v3_builder.gd")
@@ -568,107 +570,27 @@ func rebuild_network(world_root: Node3D, ground_height_fn: Callable = Callable()
 	return all_curves
 
 func _attach_road_race_gates(road_node: Node3D, curve: Curve3D, road_width: float, closed: bool, road_idx: int = 0) -> void:
-	var total_len := curve.get_baked_length()
-	if total_len < 2.0:
-		return
-	var gate_w := road_width + 1.2
-	var track_id := "road_%d" % road_idx
-	if closed:
-		_place_gate_on_curve(road_node, curve, total_len, 0.0, "start_finish", gate_w, track_id)
-	else:
-		_place_gate_on_curve(road_node, curve, total_len, minf(2.0, total_len * 0.15), "start", gate_w, track_id)
-		_place_gate_on_curve(road_node, curve, total_len, maxf(total_len - 2.0, total_len * 0.85), "finish", gate_w, track_id)
+	RoadNetworkIO.attach_road_race_gates(road_node, curve, road_width, closed, road_idx)
 
 func _place_gate_on_curve(road_node: Node3D, curve: Curve3D, total_len: float, offset: float, gate_type: String, gate_w: float, track_id: String = "") -> void:
-	var pos := curve.sample_baked(offset)
-	var fwd := curve.sample_baked(minf(offset + 0.5, total_len)) - curve.sample_baked(maxf(offset - 0.5, 0.0))
-	fwd.y = 0.0
-	if fwd.length_squared() < 0.0001:
-		fwd = Vector3.FORWARD
-	else:
-		fwd = fwd.normalized()
-	var gate: Node3D = RaceGateBuilderScript.build_gate(gate_type, gate_w, 4.6, 0.16, track_id, true)
-	gate.position = pos
-	gate.basis = Basis.looking_at(fwd, Vector3.UP)
-	road_node.add_child(gate)
+	RoadNetworkIO.place_gate_on_curve(road_node, curve, total_len, offset, gate_type, gate_w, track_id)
 
 func _spawn_junction_cap(parent_node: Node3D, pos: Vector3) -> void:
-	var cap := StaticBody3D.new()
-	cap.name = "RoadJunctionCap"
-	cap.add_to_group("road")
-	cap.set_meta("surface_type", "asphalt")
-	cap.set_meta("friction", 1.05)
-	# Desfase +0.002m sobre la cota de asfalto para evitar Z-fighting con tramos salientes
-	cap.position = pos + Vector3(0.0, 0.117, 0.0)
-
-	var mi := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 4.25
-	cyl.bottom_radius = 4.50
-	cyl.height = 0.155
-	cyl.radial_segments = 24
-	mi.mesh = cyl
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.20, 0.20, 0.22)
-	mat.roughness = 0.85
-	mi.material_override = mat
-	cap.add_child(mi)
-
-	var cs := CollisionShape3D.new()
-	var col_cyl := CylinderShape3D.new()
-	col_cyl.radius = 4.25
-	col_cyl.height = 0.155
-	cs.shape = col_cyl
-	cap.add_child(cs)
-	parent_node.add_child(cap)
-	_junction_caps.append(cap)
+	_junction_caps.append(RoadNetworkIO.spawn_junction_cap(parent_node, pos))
 
 func serialize_roads() -> Array:
-	var out: Array = []
-	var all_r := completed_roads.duplicate()
-	if current_waypoints.size() >= 2:
-		all_r.append({
-			"waypoints": current_waypoints,
-			"closed": current_closed,
-			"preset": current_preset,
-			"use_v3": current_use_v3,
-			"shoulder_width": current_shoulder_width,
-			"ramp_mode": current_ramp_mode,
-			"race_gates": current_race_gates,
-		})
-	for r in all_r:
-		var wp_arr: Array = []
-		for p: Vector3 in r["waypoints"]:
-			wp_arr.append({"x": p.x, "y": p.y, "z": p.z})
-		out.append({
-			"waypoints": wp_arr,
-			"closed": r["closed"],
-			"preset": int(r.get("preset", RoadPreset.ASPHALT)),
-			"use_v3": bool(r.get("use_v3", use_v3_road)),
-			"shoulder_width": float(r.get("shoulder_width", 1.0)),
-			"ramp_mode": int(r.get("ramp_mode", RoadRampGeneratorScript.RampMode.DIRECT)),
-			"race_gates": bool(r.get("race_gates", false)),
-		})
-	return out
+	var cur := {
+		"waypoints": current_waypoints,
+		"closed": current_closed,
+		"preset": current_preset,
+		"use_v3": current_use_v3,
+		"shoulder_width": current_shoulder_width,
+		"ramp_mode": current_ramp_mode,
+		"race_gates": current_race_gates,
+	}
+	return RoadNetworkIO.serialize_roads(completed_roads, cur, use_v3_road)
 
 func deserialize_roads(roads_data: Array) -> void:
-	completed_roads.clear()
 	current_waypoints.clear()
 	current_closed = false
-	for r in roads_data:
-		if r is Dictionary and r.has("waypoints"):
-			var wps: Array[Vector3] = []
-			for wp in r["waypoints"]:
-				wps.append(Vector3(float(wp.get("x", 0.0)), float(wp.get("y", 0.0)), float(wp.get("z", 0.0))))
-			if wps.size() >= 2:
-				var p_idx := clampi(int(r.get("preset", RoadPreset.ASPHALT)), 0, ROAD_PRESETS.size() - 1)
-				var def_sh: float = float(ROAD_PRESETS[p_idx]["shoulder_width"])
-				completed_roads.append({
-					"waypoints": wps,
-					"closed": bool(r.get("closed", false)),
-					"preset": p_idx,
-					"use_v3": bool(r.get("use_v3", use_v3_road)),
-					"shoulder_width": float(r.get("shoulder_width", def_sh)),
-					"ramp_mode": int(r.get("ramp_mode", RoadRampGeneratorScript.RampMode.DIRECT)),
-					"race_gates": bool(r.get("race_gates", false)),
-				})
+	completed_roads = RoadNetworkIO.deserialize_roads(roads_data, ROAD_PRESETS, use_v3_road)

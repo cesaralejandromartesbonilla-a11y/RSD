@@ -7,6 +7,8 @@
 class_name RoadV3Builder
 extends RefCounted
 
+const RoadV3MeshBuilder = preload("res://map_editor/road_v3_mesh_builder.gd")
+
 const RoadMeshBuilderScript = preload("res://map_editor/road_mesh_builder.gd")
 const InertialRoadGeneratorScript = preload("res://map_editor/inertial_road_generator.gd")
 
@@ -540,169 +542,16 @@ static func _outer_point(st: V3State, k: int, sd: float) -> Vector3:
 
 ## Anade el MeshInstance3D y una colision UNICA de triangulos con la misma malla.
 static func _add_mesh_and_body(parent: Node3D, mesh: ArrayMesh, material: Material, cfg: Dictionary = {}) -> void:
-	var mi := MeshInstance3D.new()
-	mi.name = "RoadMeshInstance"
-	mi.mesh = mesh
-	mi.material_override = material
-	parent.add_child(mi)
-
-	var body := StaticBody3D.new()
-	body.name = "RoadStaticBody"
-	body.add_to_group("road")
-	body.set_meta("surface_type", str(cfg.get("surface_type", "asphalt")))
-	body.set_meta("friction", float(cfg.get("friction", 1.05)))
-	var cs := CollisionShape3D.new()
-	var sh := ConcavePolygonShape3D.new()
-	sh.set_faces(mesh.get_faces())
-	sh.backface_collision = true
-	cs.shape = sh
-	body.add_child(cs)
-	parent.add_child(body)
-
+	RoadV3MeshBuilder.add_mesh_and_body(parent, mesh, material, cfg)
 
 static func _build_road_mesh(st: V3State, parent: Node3D, cfg: Dictionary = {}) -> void:
-	# Modo escalones: el perfil sale de _profile() (peralte por velocidad + acordeon)
-	if st.use_tiers:
-		_build_tier_mesh(st, parent, cfg)
-		return
+	RoadV3MeshBuilder.build_road_mesh(st, parent, cfg, Callable(RoadV3Builder, "_profile"))
 
-	var n := st.smp_s.size()
-	var profile: Array[Dictionary] = RoadMeshBuilderScript.get_cross_section_profile(cfg)
-	var num_prof := profile.size()
-	var uv_scale_v: float = cfg.get("uv_scale_v", RoadMeshBuilderScript.DEFAULT_UV_SCALE_V)
-
-	var rings: Array = []
-	for k in n:
-		var c := Vector3(st.smp_p[k].x, st.smp_y[k], st.smp_p[k].y)
-		var ring: Array[Vector3] = []
-		for p_info: Dictionary in profile:
-			ring.append(c + st.smp_r[k] * float(p_info["x"]) + st.smp_u[k] * float(p_info["y"]))
-		rings.append(ring)
-
-	var surf := SurfaceTool.new()
-	surf.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs := n if st.closed else n - 1
-	for k in segs:
-		var k1 := _idx(st, k + 1)
-		var va := st.smp_s[k] * uv_scale_v
-		var vb := (st.total_length if (st.closed and k == n - 1) else st.smp_s[k1]) * uv_scale_v
-		var pa: Array[Vector3] = rings[k]
-		var pb: Array[Vector3] = rings[k1]
-		for p in range(num_prof - 1):
-			var ua: float = profile[p]["u"]
-			var ub: float = profile[p + 1]["u"]
-			# CORRECCION: aqui el marco es (r = adelante x arriba), o sea r apunta a la DERECHA
-			# real (+X cuando avanzas hacia -Z). Con esa derecha, el sentido horario (cara
-			# frontal en Godot) es a -> c -> d y a -> d -> b. Antes estaba a -> b -> d, que
-			# queda al reves y la cara de arriba se descartaba (por eso solo se veian los bordes).
-			surf.set_uv(Vector2(ua, va)); surf.add_vertex(pa[p])
-			surf.set_uv(Vector2(ua, vb)); surf.add_vertex(pb[p])
-			surf.set_uv(Vector2(ub, vb)); surf.add_vertex(pb[p + 1])
-			surf.set_uv(Vector2(ua, va)); surf.add_vertex(pa[p])
-			surf.set_uv(Vector2(ub, vb)); surf.add_vertex(pb[p + 1])
-			surf.set_uv(Vector2(ub, va)); surf.add_vertex(pa[p + 1])
-
-	surf.generate_normals()
-	surf.generate_tangents()
-	_add_mesh_and_body(parent, surf.commit(), RoadMeshBuilderScript.get_material_for_config(cfg), cfg)
-
-
-## Colores por tira: 0 arcen | 1 bordillo | 2..nb+1 calzada | nb+2 bordillo | nb+3 arcen
-## (nb = escalones x sub-escalones). Mas oscuro = mas inclinado / mas rapido.
 static func _strip_color(s: int, nb: int, sub: int, flags: int, sat_mask: int, left_inner: bool, is_dirt: bool = false) -> Color:
-	if s >= 2 and s <= nb + 1:
-		var j := s - 2
-		var ti_sub := j if left_inner else nb - 1 - j      # 0 = interior (lento)
-		var ti := floori(float(ti_sub) / float(sub))        # escalon al que pertenece
-		if sat_mask & (1 << ti):
-			return Color(0.65, 0.30, 0.80)                 # morado: esa velocidad no se sostiene aqui
-		if flags & 1: return Color(0.90, 0.15, 0.15)
-		if flags & 2: return Color(0.95, 0.55, 0.10)
-		var t_sub := float(ti_sub) / maxf(float(nb - 1), 1.0)
-		if is_dirt:
-			return Color(0.50, 0.37, 0.24).lerp(Color(0.36, 0.26, 0.17), t_sub)
-		return Color(0.46, 0.46, 0.49).lerp(Color(0.18, 0.18, 0.21), t_sub)
-	if s == 1 or s == nb + 2:
-		return Color(0.38, 0.28, 0.19) if is_dirt else Color(0.88, 0.88, 0.90)
-	return Color(0.35, 0.32, 0.28)
+	return RoadV3MeshBuilder.strip_color(s, nb, sub, flags, sat_mask, left_inner, is_dirt)
 
-
-## Malla del modo escalones: nb + 4 tiras por fila, mismo marco (r, u) en todas las filas.
 static func _build_tier_mesh(st: V3State, parent: Node3D, cfg: Dictionary = {}) -> void:
-	var is_dirt: bool = str(cfg.get("surface_type", "asphalt")) == "dirt"
-	var n := st.smp_s.size()
-	var sub := maxi(1, st.tier_substeps)
-	var nb := st.tier_v.size() * sub
-	var strips := nb + 4
-	var per_row := strips * 2
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var cols := PackedColorArray()
-	var idx := PackedInt32Array()
-	for k in n:
-		var c := Vector3(st.smp_p[k].x, st.smp_y[k], st.smp_p[k].y)
-		var prof := _profile(st, k)
-		var left_inner := st.smp_kappa[k] >= 0.0
-		for s in strips:
-			var d := prof[s + 1] - prof[s]
-			var n2 := Vector2(-d.y, d.x).normalized()
-			var nrm := st.smp_r[k] * n2.x + st.smp_u[k] * n2.y
-			var col := _strip_color(s, nb, sub, st.smp_flags[k], st.smp_sat[k], left_inner, is_dirt)
-			for side in 2:
-				var q := prof[s + side]
-				verts.append(c + st.smp_r[k] * q.x + st.smp_u[k] * (q.y + ROAD_Y))
-				norms.append(nrm)
-				cols.append(col)
-	var rows := n if st.closed else n - 1
-	for k in rows:
-		var k1 := _idx(st, k + 1)
-		for s in strips:
-			var a := k * per_row + s * 2          # fila k, izquierda
-			var bb := a + 1                       # fila k, derecha
-			var c2 := k1 * per_row + s * 2        # fila k+1, izquierda
-			var d2 := c2 + 1                      # fila k+1, derecha
-			idx.append_array(PackedInt32Array([a, c2, d2, a, d2, bb]))   # horario = cara frontal
-
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_COLOR] = cols
-	arrays[Mesh.ARRAY_INDEX] = idx
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.9
-	_add_mesh_and_body(parent, mesh, mat, cfg)
-
+	RoadV3MeshBuilder.build_tier_mesh(st, parent, cfg, Callable(RoadV3Builder, "_profile"))
 
 static func _build_rails(st: V3State, parent: Node3D) -> void:
-	var n := st.smp_s.size()
-	var faces := PackedVector3Array()
-	var rail_offset: float = st.road_half_width + 1.25
-	for k in (n if st.closed else n - 1):
-		if absf(st.smp_kappa[k]) < 1.0 / st.rail_radius_threshold: continue
-		var sd := 1.0 if st.smp_kappa[k] > 0.0 else -1.0
-		var k1 := _idx(st, k + 1)
-		var p0: Vector3
-		var p1: Vector3
-		if st.use_tiers:
-			p0 = _outer_point(st, k, sd)
-			p1 = _outer_point(st, k1, sd)
-		else:
-			p0 = _pos(st, k) + st.smp_r[k] * (sd * rail_offset) + st.smp_u[k] * 0.28
-			p1 = _pos(st, k1) + st.smp_r[k1] * (sd * rail_offset) + st.smp_u[k1] * 0.28
-		var up := Vector3.UP * 0.9
-		faces.append_array(PackedVector3Array([p0, p1, p1 + up, p0, p1 + up, p0 + up]))
-	if faces.is_empty(): return
-	var st_tool := SurfaceTool.new(); st_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for v in faces: st_tool.add_vertex(v)
-	st_tool.generate_normals()
-	var mi := MeshInstance3D.new(); mi.name = "RoadGuardrails"; mi.mesh = st_tool.commit()
-	var mat := StandardMaterial3D.new(); mat.albedo_color = Color(0.75, 0.78, 0.82); mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = mat; parent.add_child(mi)
-	var body := StaticBody3D.new(); body.name = "RoadGuardrailBody"; body.add_to_group("road")
-	var cs := CollisionShape3D.new(); var sh := ConcavePolygonShape3D.new()
-	sh.set_faces(faces); sh.backface_collision = true; cs.shape = sh
-	body.add_child(cs); parent.add_child(body)
+	RoadV3MeshBuilder.build_rails(st, parent, Callable(RoadV3Builder, "_outer_point"))
