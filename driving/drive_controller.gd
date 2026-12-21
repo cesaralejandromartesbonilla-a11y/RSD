@@ -96,6 +96,7 @@ var override_steer: float = 0.0
 var override_brake: bool = false
 
 # Estado de Rotura y Fatiga de Transmisión (Etapa 2)
+var wear_enabled: bool = true
 var _wear := DriveTransmissionWear.new()
 var is_transmission_broken: bool = false
 var broken_summary: String = ""
@@ -289,7 +290,11 @@ func _physics_process(delta: float) -> void:
 	steer_angle_display = steer_res.get("display", steer_angle_display)
 
 	# 2. RPM, velocidad y visuales de tren motriz
-	var avg_wheel_spd: float = DriveWheelUtils.get_average_wheel_speed(wheel_bodies)
+	var avg_wheel_spd: float = (
+		float(backend.get("avg_wheel_omega"))
+		if (backend.get_backend_id() == "arcade" and "avg_wheel_omega" in backend)
+		else DriveWheelUtils.get_average_wheel_speed(wheel_bodies)
+	)
 	var b_chassis: Basis = chassis.global_transform.basis if chassis.is_inside_tree() else chassis.transform.basis
 	var fwd_speed: float = chassis.linear_velocity.dot(-b_chassis.z)
 	speed_kmh = absf(chassis.linear_velocity.length()) * 3.6
@@ -313,16 +318,19 @@ func _physics_process(delta: float) -> void:
 
 	var slip_ratio: float = DriveWheelUtils.compute_slip_ratio(avg_wheel_spd, 0.5, fwd_speed)
 	var grip_factor: float = traction_curve.sample_baked(slip_ratio) if traction_curve != null else 1.0
-	var is_disconnected: bool = (powertrain_result != null and powertrain_result.powered_wheel_indices.is_empty())
+	var is_arcade: bool = (backend.get_backend_id() == "arcade")
+	var is_disconnected: bool = (not is_arcade and powertrain_result != null and powertrain_result.powered_wheel_indices.is_empty())
 	if is_disconnected:
 		power_band_desc = "Sin tracción mecánica"
 		gear_ratio_display = "⚠️ Ruedas desconectadas (sin tracción)"
 
 	var base_torque: float = 0.0 if is_disconnected else (powertrain_result.total_torque if powertrain_result != null else engine_power)
+	if is_arcade and has_engine and base_torque <= 0.0:
+		base_torque = maxf(engine_power, 250.0)
 	current_torque = base_torque * motor_factor * grip_factor
 	var total_wheel_force: float = clampf(current_torque, 0.0, max_wheel_torque)
 
-	if _wear.step(delta, throttle_abs, has_engine, powertrain_result, gear_rotators, traction_joints, chassis, self):
+	if wear_enabled and _wear.step(delta, throttle_abs, has_engine, powertrain_result, gear_rotators, traction_joints, chassis, self):
 		is_transmission_broken = true
 		broken_summary = _wear.broken_summary
 		gear_ratio_display = _wear.broken_ratio_display
@@ -334,7 +342,7 @@ func _physics_process(delta: float) -> void:
 		current_torque = 0.0
 		total_wheel_force = 0.0
 
-	var eff_max_spd: float = (powertrain_result.max_wheel_speed if powertrain_result != null else max_wheel_speed)
+	var eff_max_spd: float = (powertrain_result.max_wheel_speed if (powertrain_result != null and powertrain_result.max_wheel_speed > 0.0) else max_wheel_speed)
 	var rpm_progression: float = clampf(current_rpm / 3200.0, 0.25, 1.0)
 	var dynamic_target_vel: float = eff_max_spd * rpm_progression * throttle if not is_disconnected else 0.0
 
@@ -350,6 +358,7 @@ func _physics_process(delta: float) -> void:
 
 	var grip_scale: float = clampf(current_surface_mu / 1.05, 0.25, 1.15)
 	backend.apply_traction_and_brakes({
+		"delta": delta,
 		"chassis": chassis, "traction_joints": traction_joints,
 		"relay_traction_joints": relay_traction_joints, "wheel_bodies": wheel_bodies,
 		"wheel_brake_torques": wheel_brake_torques, "powertrain_result": powertrain_result,
@@ -361,6 +370,11 @@ func _physics_process(delta: float) -> void:
 		"eff_max_spd": eff_max_spd, "rpm_progression": rpm_progression,
 		"dynamic_target_vel": dynamic_target_vel,
 	})
+	if backend.get_backend_id() == "arcade" and "dominant_surface_display" in backend:
+		current_surface_mu = float(backend.get("dominant_surface_mu"))
+		current_surface_crr = float(backend.get("dominant_surface_crr"))
+		current_surface_type = str(backend.get("dominant_surface_type"))
+		surface_telemetry_display = str(backend.get("dominant_surface_display"))
 	DriveVisualSync.update_dynamic_hoses(dynamic_hoses)
 
 	# 5. Aerodinámica

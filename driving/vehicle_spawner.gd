@@ -23,9 +23,11 @@ const SpawnerWheelRigBuilder = preload("res://driving/spawner/spawner_wheel_rig_
 const SpawnerPistonBuilder = preload("res://driving/spawner/spawner_piston_builder.gd")
 const SpawnerAttachmentsBuilder = preload("res://driving/spawner/spawner_attachments_builder.gd")
 const SpawnerSecondaryIsland = preload("res://driving/spawner/spawner_secondary_island.gd")
+const SpawnerArcadeBuilder = preload("res://driving/spawner/spawner_arcade_builder.gd")
 
 @export var cell_size: float = PartData.CELL_SIZE
 @export var micro_cell_size: float = PartData.MICRO_CELL_SIZE
+@export_enum("sim", "arcade") var physics_mode: String = "sim"
 
 var grid_cell_size: float:
 	get: return cell_size
@@ -160,6 +162,16 @@ func _spawn_primary_vehicle(configs: Array, spawn_pos: Vector3, centroid: Vector
 	vehicle_root.add_child(chassis)
 
 	var gear_rotators := _build_primary_structure(structure, centroid)
+
+	var eff_mode: String = physics_mode
+	if graph != null and "physics_mode" in graph and str(graph.get("physics_mode")) != "":
+		eff_mode = str(graph.get("physics_mode"))
+	if eff_mode == "arcade":
+		drive_controller = SpawnerArcadeBuilder.build_arcade_vehicle(
+			chassis, vehicle_root, configs, wheels, structure, gear_rotators,
+			centroid, cell_size, micro_cell_size, input_bus, graph
+		)
+		return
 
 	# Ruedas, suspensión y dirección
 	var steer_joints: Array[HingeJoint3D] = []

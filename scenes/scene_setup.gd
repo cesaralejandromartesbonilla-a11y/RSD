@@ -94,6 +94,7 @@ func _ready() -> void:
 	_main_menu.terrain_mode_requested.connect(_enter_build_terrain)
 	_main_menu.drive_mode_requested.connect(_try_enter_drive)
 	_main_menu.fuel_consumption_toggled.connect(_on_fuel_consumption_toggled)
+	_main_menu.physics_mode_selected.connect(_on_physics_mode_selected)
 	_main_menu.quit_requested.connect(func() -> void: get_tree().quit())
 
 	SceneSetupSignals.connect_all(self, _build_mode, _hud, _catalog, _blueprint_dialog)
@@ -124,6 +125,11 @@ func _toggle_shortcuts() -> void:
 		)
 		if _shortcuts_dialog.has_method("set_context"): _shortcuts_dialog.call("set_context", ctx)
 		_shortcuts_dialog.toggle_dialog()
+
+func _on_physics_mode_selected(mode: String) -> void:
+	if _vehicle_spawner != null and "physics_mode" in _vehicle_spawner:
+		_vehicle_spawner.set("physics_mode", mode)
+	print("[SceneSetup] ⚙️ Modo físico seleccionado: %s" % mode)
 
 func _on_fuel_consumption_toggled(enabled: bool) -> void:
 	var vg := get_node_or_null("/root/VehicleGraph")
