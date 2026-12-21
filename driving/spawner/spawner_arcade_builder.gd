@@ -12,6 +12,7 @@ const AerodynamicsValidator = preload("res://core/validators/aerodynamics_valida
 const InputSystem = preload("res://core/input_system.gd")
 const DriveControllerScript = preload("res://driving/drive_controller.gd")
 const ArcadeDriveBackend = preload("res://driving/backends/arcade_drive_backend.gd")
+const ArcadeDriftFX = preload("res://driving/backends/arcade_drift_fx.gd")
 const SpawnerWheelRigBuilder = preload("res://driving/spawner/spawner_wheel_rig_builder.gd")
 const SpawnerAttachmentsBuilder = preload("res://driving/spawner/spawner_attachments_builder.gd")
 
@@ -120,8 +121,11 @@ static func build_arcade_vehicle(
 		spin.name = "Spin"
 		piv.add_child(spin)
 		SpawnerWheelRigBuilder.add_wheel_visual(spin, wheel_r, cell_size, compound)
+		var drift_fx := ArcadeDriftFX.create_wheel_particles(piv, wheel_r)
 
 		var susp_vis: Node3D = null
+		var cardan_node: Node3D = null
+		var cardan_mult: float = 1.0
 		var outer_pos_z := true
 		var rest_len := maxf(0.28, cell_size * 0.48 - wheel_r + 0.12)
 		for sc_raw in configs:
@@ -132,6 +136,8 @@ static func build_arcade_vehicle(
 				susp_vis = susp_vis_by_pos.get(sc.position, null)
 				if susp_vis != null:
 					outer_pos_z = ((susp_vis.transform.affine_inverse() * lp).z >= 0.0)
+					cardan_node = susp_vis.get_node_or_null("CardanPivot/CardanRotator")
+					cardan_mult = maxf(0.5, absf(float(powertrain_res.gear_speeds.get(sc, 1.0))))
 				break
 
 		wheel_specs.append({
@@ -147,7 +153,10 @@ static func build_arcade_vehicle(
 			"brake_torque": brake_torques[i] if i < brake_torques.size() else 0.0,
 			"visual_pivot": piv,
 			"visual_spin": spin,
+			"drift_fx": drift_fx,
 			"susp_vis": susp_vis,
+			"cardan": cardan_node,
+			"cardan_speed_mult": cardan_mult,
 			"outer_pos_z": outer_pos_z,
 		})
 

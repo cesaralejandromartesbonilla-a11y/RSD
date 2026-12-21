@@ -10,6 +10,7 @@ extends "res://driving/backends/drive_backend.gd"
 
 const SurfaceDetector = preload("res://driving/surface_material_detector.gd")
 const SuspensionMeshBuilder = preload("res://core/meshes/suspension_mesh_builder.gd")
+const ArcadeDriftFX = preload("res://driving/backends/arcade_drift_fx.gd")
 
 var wheel_specs: Array[Dictionary] = []
 var chassis: RigidBody3D = null
@@ -21,6 +22,8 @@ var dominant_surface_mu: float = 1.05
 var dominant_surface_crr: float = 0.012
 var dominant_surface_type: String = "asphalt"
 var dominant_surface_display: String = "🛣️ Asfalto (μ=1.05)"
+var is_drifting: bool = false
+var is_airborne: bool = false
 
 var _prev_compressions: Array[float] = []
 var _was_grounded: Array[bool] = []
@@ -103,6 +106,7 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 	var fwd_speed: float = chassis.linear_velocity.dot(fwd_w)
 
 	grounded_count = 0
+	is_drifting = false
 	var mu_sum: float = 0.0
 	var crr_sum: float = 0.0
 	var last_type: String = "asphalt"
@@ -135,6 +139,9 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 		var hit := space.intersect_ray(query)
 
 		var visual_dy: float = -rest_len * 0.25
+		var wheel_drifting: bool = false
+		var wheel_surf_type: String = "asphalt"
+		var wheel_omega_signed: float = fwd_speed / wheel_r
 		if not hit.is_empty():
 			grounded_count += 1
 			var hit_pos: Vector3 = hit["position"]
@@ -194,7 +201,12 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 				chassis.apply_force(-w_fwd * signf(v_long) * spring_f * float(surf_info["crr"]), offset)
 
 			omega_sum += absf(v_long) / wheel_r
-			_wheel_spin_angles[i] += (v_long / wheel_r) * delta
+			wheel_omega_signed = v_long / wheel_r
+			wheel_surf_type = str(surf_info["surface_type"])
+			wheel_drifting = (absf(v_lat) > 1.8) or (brake and absf(v_long) > 3.0)
+			if wheel_drifting:
+				is_drifting = true
+			_wheel_spin_angles[i] += wheel_omega_signed * delta
 		else:
 			_prev_compressions[i] = 0.0
 			_was_grounded[i] = false
@@ -212,18 +224,22 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 		var s_vis := ws.get("susp_vis") as Node3D
 		if s_vis != null and is_instance_valid(s_vis):
 			SuspensionMeshBuilder.set_suspension_compression(s_vis, visual_dy, true, bool(ws.get("outer_pos_z", true)))
+		var cardan := ws.get("cardan") as Node3D
+		if cardan != null and is_instance_valid(cardan):
+			cardan.rotate_z(wheel_omega_signed * float(ws.get("cardan_speed_mult", 1.0)) * delta)
+		ArcadeDriftFX.update_wheel_particles(ws.get("drift_fx") as CPUParticles3D, wheel_drifting, wheel_surf_type)
 
 	avg_wheel_omega = omega_sum / maxf(float(n_wheels), 1.0)
 	if grounded_count > 0:
+		is_airborne = false
 		dominant_surface_mu = mu_sum / float(grounded_count)
 		dominant_surface_crr = crr_sum / float(grounded_count)
 		dominant_surface_type = last_type
-		dominant_surface_display = "%s (μ=%.2f)" % [last_label, dominant_surface_mu]
-		# Anti-volteo suave cuando al menos 1 rueda apoya o está inclinado
+		dominant_surface_display = "%s (μ=%.2f)%s" % [last_label, dominant_surface_mu, " • 💨 Derrape" if is_drifting else ""]
 		_apply_upright_stabilization(up_w, 0.55 if grounded_count >= 2 else 1.0)
 	else:
-		dominant_surface_display = "☁️ Aire"
-		# Control aéreo ligero estilo Trailmakers + auto-enderezado
+		is_airborne = true
+		dominant_surface_display = "☁️ Aire (control A/D·W/S)"
 		_apply_upright_stabilization(up_w, 1.0)
 		if absf(throttle) > 0.05:
 			chassis.apply_torque(right_w * (-throttle * air_pitch_torque))
