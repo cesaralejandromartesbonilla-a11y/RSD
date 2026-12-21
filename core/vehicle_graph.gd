@@ -8,6 +8,8 @@
 
 extends Node
 
+const VehicleGraphConnectivity = preload("res://core/vehicle_graph_connectivity.gd")
+
 # ─── Estructura de nodo ────────────────────────────────────────────────────
 ## Renombrado a VehicleNode para no chocar con la clase nativa GraphNode de Godot.
 class VehicleNode:
@@ -535,86 +537,16 @@ func from_blueprint_string(s: String) -> bool:
 ## Los engranajes y ruedas NUNCA se sueldan rígidamente a un bloque de chasis ni entre sí;
 ## requieren un eje de transmisión (o motor coaxial) para montarse en el vehículo.
 static func can_parts_mechanically_connect(a: PartConfig, b: PartConfig) -> bool:
-	if a == null or b == null:
-		return false
-
-	var a_gear: bool = PartData.is_gear(a.part_type)
-	var b_gear: bool = PartData.is_gear(b.part_type)
-	var a_wheel: bool = PartData.is_wheel(a.part_type)
-	var b_wheel: bool = PartData.is_wheel(b.part_type)
-	var a_struct: bool = PartData.is_structure(a.part_type)
-	var b_struct: bool = PartData.is_structure(b.part_type)
-
-	# 1. Un engranaje NUNCA se suelda directamente a la pared de un bloque de chasis ni a una rueda
-	if (a_gear and (b_struct or b_wheel)) or (b_gear and (a_struct or a_wheel)):
-		return false
-
-	# 2. Una rueda NUNCA se suelda directamente a la pared de un bloque de chasis ni a un engranaje
-	# Excepción: una rueda SÍ puede acoplarse al cardán de una suspensión o a un freno colineal
-	if a_wheel and (PartData.is_suspension(b.part_type) or PartData.is_brake(b.part_type)):
-		return _is_axle_mounting_wheel(b, a)
-	if b_wheel and (PartData.is_suspension(a.part_type) or PartData.is_brake(a.part_type)):
-		return _is_axle_mounting_wheel(a, b)
-	if (a_wheel and (b_struct or b_gear)) or (b_wheel and (a_struct or a_gear)):
-		return false
-
-	# 3. Dos engranajes engranados transmiten giro dinámicamente, pero no forman una barra rígida soldada
-	if a_gear and b_gear:
-		return false
-
-	# 4. Dos ruedas no se sueldan entre sí
-	if a_wheel and b_wheel:
-		return false
-
-	# 5. Un engranaje solo se monta sobre un eje que pase por su orificio central coaxial
-	if a_gear and PartData.is_axle(b.part_type):
-		return _is_axle_mounting_gear(b, a)
-	if b_gear and PartData.is_axle(a.part_type):
-		return _is_axle_mounting_gear(a, b)
-
-	# 6. Una rueda solo se monta sobre un eje que conecte con su centro/buje colineal
-	if a_wheel and PartData.is_axle(b.part_type):
-		return _is_axle_mounting_wheel(b, a)
-	if b_wheel and PartData.is_axle(a.part_type):
-		return _is_axle_mounting_wheel(a, b)
-
-	return true
+	return VehicleGraphConnectivity.can_parts_mechanically_connect(a, b)
 
 static func _is_axle_mounting_gear(axle: PartConfig, gear: PartConfig) -> bool:
-	var g_fwd := Vector3(PartConfig.get_direction_vector(gear.direction))
-	var a_fwd := Vector3(PartConfig.get_direction_vector(axle.direction))
-	# Ejes colineales / paralelos
-	if not g_fwd.cross(a_fwd).is_zero_approx():
-		return false
-	var diff := Vector3(gear.position - axle.position)
-	if not diff.cross(g_fwd).is_zero_approx():
-		return false
-	var axle_len: int = maxi(1, axle.length_in_voxels)
-	var half_len: int = axle_len / 2
-	var dist: float = absf(diff.dot(g_fwd))
-	return dist <= float(half_len + 1)
+	return VehicleGraphConnectivity.is_axle_mounting_gear(axle, gear)
 
 static func _is_axle_mounting_wheel(axle: PartConfig, wheel: PartConfig) -> bool:
-	var a_fwd := Vector3(PartConfig.get_direction_vector(axle.direction))
-	var diff := Vector3(wheel.position - axle.position)
-	# Colinealidad con el eje de rotación
-	if not diff.cross(a_fwd).is_zero_approx():
-		return false
-	var axle_len: int = maxi(1, axle.length_in_voxels)
-	var half_len: int = axle_len / 2
-	var dist: float = absf(diff.dot(a_fwd))
-	return dist <= float(half_len + 3)
+	return VehicleGraphConnectivity.is_axle_mounting_wheel(axle, wheel)
 
 static func _is_motor_mounting_gear(motor: PartConfig, gear: PartConfig) -> bool:
-	var m_fwd := Vector3(PartConfig.get_direction_vector(motor.direction))
-	var g_fwd := Vector3(PartConfig.get_direction_vector(gear.direction))
-	if not m_fwd.cross(g_fwd).is_zero_approx():
-		return false
-	var delta := Vector3(gear.position - motor.position)
-	if not delta.cross(m_fwd).is_zero_approx():
-		return false
-	var along: float = delta.dot(m_fwd)
-	return along >= -0.5 and along <= 3.5
+	return VehicleGraphConnectivity.is_motor_mounting_gear(motor, gear)
 
 func _connect_to_neighbors(node: VehicleNode) -> void:
 	var offsets: Array[Vector3i] = [
