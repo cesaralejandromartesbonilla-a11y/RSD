@@ -123,9 +123,9 @@ por los bloques de flotación.
 | Fase | Contenido | Estado |
 | :--- | :--- | :---: |
 | **F1** | Núcleo de consulta (sin olas) | ✅ **Cerrado** |
-| **F2** | Arrastre y corriente | 🔴 Pendiente |
-| **F3** | Oleaje | 🔴 Pendiente |
-| **F4** | Presentación y peligro | 🔴 Pendiente |
+| **F2** | Arrastre y corriente | ✅ **Cerrado** (`water/water_forces.gd`) |
+| **F3** | Oleaje | ✅ **Cerrado** (`water/water_waves.gd` + shader) |
+| **F4** | Presentación y peligro | ✅ **Cerrado** (splash, estela, hélices, aviso/reinicio) |
 
 ### Lo entregado en F1
 

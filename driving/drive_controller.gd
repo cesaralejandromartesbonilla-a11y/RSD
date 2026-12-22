@@ -21,6 +21,8 @@ const SimDriveBackend = preload("res://driving/backends/sim_drive_backend.gd")
 const DriveVisualSync = preload("res://driving/drive_visual_sync.gd")
 const DriveTransmissionWear = preload("res://driving/drive_transmission_wear.gd")
 const WaterVolume = preload("res://water/water_volume.gd")
+const WaterForces = preload("res://water/water_forces.gd")
+const WaterSplashFx = preload("res://water/water_splash_fx.gd")
 
 # ── Configuración de Dirección ───────────────────────────────────────────────
 @export_group("Configuración de Dirección")
@@ -87,6 +89,18 @@ var fluid_stats: FluidStats = null
 var aero_drag_newtons: float = 0.0
 var aero_downforce_newtons: float = 0.0
 var aero_telemetry_display: String = "💨 Drag: 0 N | Down: 0 N"
+## Par de control de los bloques aero (388..390) en el último tick (A4).
+## Se reporta APARTE del drag/downforce global de FluidStats: son capas
+## distintas (control vs fuerza) y no se suman dos veces.
+var aero_block_control_nm: float = 0.0
+
+## Telemetría hidrodinámica del último tick (Agua F2).
+var water_drag_newtons: float = 0.0
+## Estado de agua para el HUD y para el reinicio por zona peligrosa (F4).
+var water_is_dangerous: bool = false
+var water_telemetry_display: String = ""
+## Estado del tick anterior: detecta el cruce <=0 → >0 para la salpicadura.
+var _was_underwater: bool = false
 
 # Física de Superficies y Fricción Diferenciada (Etapa 7 - Fase 7.6)
 var current_surface_mu: float = 1.05
@@ -405,21 +419,47 @@ func _physics_process(delta: float) -> void:
 		aero_downforce_newtons = aero.get("downforce_newtons", 0.0)
 		aero_telemetry_display = "💨 Drag: %.0f N | Down: %.0f N" % [aero_drag_newtons, aero_downforce_newtons]
 
-	# 5.5. Flotabilidad y arrastre hidrodinámico base en WaterVolume (funciona
-	#      aunque el vehículo no monte bloques PART_BUOYANCY_FLOAT 387).
+	# 5.5. Flotabilidad base y arrastre hidrodinámico parametrizado (Agua F2).
+	#      El arrastre sale de `WaterProfile` (lineal + cuadrático, con ejes
+	#      longitudinal/lateral/vertical) y se calcula sobre la velocidad
+	#      RELATIVA a la corriente: sin motor, el vehículo deriva hacia
+	#      `current_velocity`. Los flotadores 387 siguen sumando aparte.
+	#      Agua F4: al cruzar la lámina de arriba a abajo se dispara una
+	#      salpicadura, y la telemetría marca agua peligrosa para el HUD.
+	water_drag_newtons = 0.0
+	water_is_dangerous = false
+	water_telemetry_display = ""
+	var had_water: bool = false
 	if chassis.is_inside_tree():
 		var water_vol = WaterVolume.find_for(chassis)
 		if water_vol != null:
+			had_water = true
 			var wq = water_vol.query_at(chassis.global_position)
-			if wq.is_underwater:
-				var sub_frac: float = clampf(wq.depth / 1.0, 0.0, 1.0)
+			var under: bool = wq.is_underwater
+			if WaterSplashFx.should_splash(_was_underwater, under):
+				var horizontal_speed: float = Vector2(chassis.linear_velocity.x, chassis.linear_velocity.z).length()
+				var strength: float = WaterSplashFx.strength_for(chassis.linear_velocity.y, horizontal_speed)
+				var surface_point := Vector3(chassis.global_position.x, wq.surface_y, chassis.global_position.z)
+				_spawn_splash(surface_point, strength)
+			_was_underwater = under
+			if under:
+				var sub_frac: float = WaterForces.submersion_fraction(wq.depth)
 				# Empuje de Arquímedes base suave (un coche normal flota/amortigua
 				# sin atravesar el agua como un fantasma; los flotadores 387 suman encima).
 				var buoy_f: float = chassis.mass * 9.81 * sub_frac * 1.15
 				chassis.apply_central_force(Vector3.UP * buoy_f)
-				# Resistencia hidrodinámica proporcional a velocidad e inmersión
-				var drag_f: Vector3 = -chassis.linear_velocity * (chassis.mass * 1.8 * sub_frac)
-				chassis.apply_central_force(drag_f)
+				var drag_accel: Vector3 = WaterForces.compute_acceleration(
+					chassis.linear_velocity, b_chassis, wq.current, sub_frac, water_vol.profile
+				)
+				if drag_accel.length_squared() > 0.000001:
+					chassis.apply_central_force(drag_accel * chassis.mass)
+					water_drag_newtons = drag_accel.length() * chassis.mass
+				water_is_dangerous = wq.is_dangerous
+				water_telemetry_display = "🌊 Agua | Drag %.0f N" % water_drag_newtons
+				if water_is_dangerous:
+					water_telemetry_display += " | ⚠️ PELIGRO"
+	if not had_water:
+		_was_underwater = false
 
 	# 6. Bloques de fuerza (jets, hover, alas, gyro...). Vacío si ningún
 	#    track registró providers: coste cero para los vehículos actuales.
@@ -435,6 +475,30 @@ func _physics_process(delta: float) -> void:
 			"steer": volante,
 			"brake": brake,
 		}
+		aero_block_control_nm = 0.0
 		for prov in block_providers:
 			if prov != null:
 				prov.apply(delta, block_state)
+				if prov.has_method("get_provider_id") and str(prov.get_provider_id()).begins_with("aero_"):
+					var aero_tele: Dictionary = prov.get_telemetry()
+					aero_block_control_nm += absf(float(aero_tele.get("torque_nm", 0.0)))
+		# Coherencia A4: separar drag/downforce global (FluidStats) del par de
+		# control de los bloques aero; se muestra todo en la misma línea.
+		if fluid_stats != null:
+			aero_telemetry_display = "💨 Drag: %.0f N | Down: %.0f N" % [aero_drag_newtons, aero_downforce_newtons]
+			if aero_block_control_nm > 0.5:
+				aero_telemetry_display += " | Ctrl: %.0f Nm" % aero_block_control_nm
+
+# ─── Presentación de agua (Agua F4) ────────────────────────────────────────
+
+## Lanza la salpicadura de entrada al agua.
+## Se cuelga del padre del chasis (el vehículo) para que el efecto no viaje
+## pegado al cuerpo, y se autolibera tras `WaterSplashFx.EFFECT_LIFETIME`.
+func _spawn_splash(world_pos: Vector3, strength: float) -> void:
+	if chassis == null or not chassis.is_inside_tree():
+		return
+	var parent: Node = chassis.get_parent()
+	if parent == null or not parent.is_inside_tree():
+		var tree := chassis.get_tree()
+		parent = tree.current_scene if tree != null else null
+	WaterSplashFx.spawn(parent, world_pos, strength)

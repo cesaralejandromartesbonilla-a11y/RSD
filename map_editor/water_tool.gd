@@ -18,6 +18,11 @@
 #                     propia huella + `DELETE_MARGIN`). Si no borra nada, el
 #                     evento NO se consume y la cámara puede orbitar.
 #   Supr / X        : elimina el volumen más cercano (mismo criterio).
+#   C               : cicla la CORRIENTE del volumen bajo el cursor (Agua F2).
+#   V               : cicla el ARRASTRE (lineal/cuadrático) del volumen
+#                     bajo el cursor (Agua F2).
+#   O               : activa/desactiva el OLEAJE del volumen bajo el cursor
+#                     (Agua F3). Apagado por defecto.
 #
 # ── CONTENEDOR ────────────────────────────────────────────────────────────
 #   Los volúmenes viven bajo un nodo `WaterVolumes` hijo de `_world_root`
@@ -59,6 +64,26 @@ const SCALE_STEP := 1.15
 const LEVEL_STEP := 0.5
 ## Margen extra al buscar "el volumen más cercano" bajo el cursor.
 const DELETE_MARGIN := 8.0
+
+## Corrientes de un clic (F2). El ciclo rota la dirección para poder trazar
+## ríos en los 4 sentidos cardinales sin escribir números a mano.
+const CURRENT_PRESETS: Array[Vector3] = [
+	Vector3.ZERO,
+	Vector3(2.0, 0.0, 0.0),
+	Vector3(0.0, 0.0, 2.0),
+	Vector3(-2.0, 0.0, 0.0),
+	Vector3(0.0, 0.0, -2.0),
+	Vector3(5.0, 0.0, 0.0),
+]
+
+## Pares (drag_linear, drag_quadratic). 0,0 = agua sin fricción (sólo
+## flotabilidad), útil para pruebas y piscinas de juguete.
+const DRAG_PRESETS: Array[Vector2] = [
+	Vector2(1.6, 0.05),
+	Vector2(0.8, 0.015),
+	Vector2(3.0, 0.15),
+	Vector2(0.0, 0.0),
+]
 
 ## Huella XZ que usará el próximo volumen colocado.
 var pending_footprint: float = DEFAULT_FOOTPRINT
@@ -178,6 +203,53 @@ func adjust_level(vol, direction: float) -> void:
 	var center: Vector3 = vol.get_center_xz()
 	vol.configure_box(center, Vector3(vol.get_footprint().x, depth, vol.get_footprint().y))
 
+# ─── Corriente y arrastre (Agua F2) ────────────────────────────────────────
+
+## Avanza `current_velocity` al siguiente preset. Devuelve la corriente
+## aplicada (Vector3.ZERO si no hay volumen/perfil). Si el valor actual no es
+## un preset, el ciclo empieza por el primero.
+func cycle_current(vol) -> Vector3:
+	if vol == null or vol.profile == null:
+		return Vector3.ZERO
+	var cur: Vector3 = vol.profile.current_velocity
+	cur.y = 0.0
+	var idx: int = _index_of_vector(cur)
+	var next: Vector3 = CURRENT_PRESETS[(idx + 1) % CURRENT_PRESETS.size()]
+	vol.profile.current_velocity = next
+	return next
+
+## Avanza `(drag_linear, drag_quadratic)` al siguiente preset de viscosidad.
+## Devuelve el par aplicado (Vector2.ZERO si no hay volumen/perfil).
+func cycle_drag(vol) -> Vector2:
+	if vol == null or vol.profile == null:
+		return Vector2.ZERO
+	var current := Vector2(vol.profile.drag_linear, vol.profile.drag_quadratic)
+	var idx: int = _index_of_drag(current)
+	var next: Vector2 = DRAG_PRESETS[(idx + 1) % DRAG_PRESETS.size()]
+	vol.profile.drag_linear = next.x
+	vol.profile.drag_quadratic = next.y
+	return next
+
+func _index_of_vector(v: Vector3) -> int:
+	for i in CURRENT_PRESETS.size():
+		if CURRENT_PRESETS[i].is_equal_approx(v):
+			return i
+	return -1
+
+func _index_of_drag(v: Vector2) -> int:
+	for i in DRAG_PRESETS.size():
+		if DRAG_PRESETS[i].is_equal_approx(v):
+			return i
+	return -1
+
+## Alterna el oleaje (F3) del volumen. Devuelve el nuevo estado.
+## Las olas nacen apagadas: activarlas es una decisión explícita del mapa.
+func toggle_waves(vol) -> bool:
+	if vol == null or vol.profile == null:
+		return false
+	vol.profile.waves_enabled = not vol.profile.waves_enabled
+	return vol.profile.waves_enabled
+
 # ─── Borrado ───────────────────────────────────────────────────────────────
 
 ## Volumen cuyo centro XZ está más cerca de `from_pos`, dentro de su huella
@@ -219,7 +291,9 @@ func clear_all(world_root: Node) -> void:
 ##       "level_y":  float,
 ##       "is_dangerous": bool,
 ##       "profile": { level_y, is_dangerous, waves_enabled, wave_height,
-##                    wave_length, wave_speed, drag_linear, drag_quadratic,
+##                    wave_length, wave_speed, wave_direction:{x,y},
+##                    drag_linear, drag_quadratic,
+##                    drag_lateral_multiplier, drag_vertical_multiplier,
 ##                    current_velocity:{x,y,z} }
 ##     }, ...
 ##   ]

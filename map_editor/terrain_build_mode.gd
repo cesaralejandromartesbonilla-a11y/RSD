@@ -514,6 +514,27 @@ func _unhandled_input(event: InputEvent) -> void:
 				_sync_water_info(target_w)
 				get_viewport().set_input_as_handled()
 				return
+			elif ke.keycode == KEY_C or ke.keycode == KEY_V or ke.keycode == KEY_O:
+				# Agua F2/F3: [C] corriente, [V] viscosidad, [O] oleaje. Sólo se
+				# consume si hay un volumen bajo el cursor; si no, la tecla sigue
+				# su curso.
+				var target_p = _water_tool.find_nearest(_world_root, _last_hover_pos) if _last_hover_valid else null
+				if target_p != null and target_p.profile != null:
+					if ke.keycode == KEY_C:
+						var before_cur: Vector3 = target_p.profile.current_velocity
+						_water_tool.cycle_current(target_p)
+						_push_water_current_undo(target_p, before_cur)
+					elif ke.keycode == KEY_V:
+						var before_drag := Vector2(target_p.profile.drag_linear, target_p.profile.drag_quadratic)
+						_water_tool.cycle_drag(target_p)
+						_push_water_drag_undo(target_p, before_drag)
+					else:
+						var before_waves: bool = target_p.profile.waves_enabled
+						_water_tool.toggle_waves(target_p)
+						_push_water_waves_undo(target_p, before_waves)
+					_sync_water_info(target_p)
+					get_viewport().set_input_as_handled()
+					return
 	if current_tool == TerrainTool.WATER and not is_structure_mode and event is InputEventMouseButton:
 		if _handle_water_mouse(event as InputEventMouseButton):
 			get_viewport().set_input_as_handled()
@@ -688,19 +709,61 @@ func _set_water_level(vol, level: float) -> void:
 	var d: float = maxf(vol.get_bounds().size.y, WaterToolScript.MIN_DEPTH)
 	vol.configure_box(vol.get_center_xz(), Vector3(fp.x, d, fp.y))
 
+## Undo de un cambio de corriente (Agua F2).
+func _push_water_current_undo(vol, before_current: Vector3) -> void:
+	if vol == null or vol.profile == null:
+		return
+	var after_current: Vector3 = vol.profile.current_velocity
+	_undo_redo.push_action("Corriente de agua", func():
+		if vol.profile != null: vol.profile.current_velocity = before_current
+	, func():
+		if vol.profile != null: vol.profile.current_velocity = after_current
+	)
+
+## Undo de un cambio de viscosidad/arrastre (Agua F2).
+func _push_water_drag_undo(vol, before_drag: Vector2) -> void:
+	if vol == null or vol.profile == null:
+		return
+	var after_drag := Vector2(vol.profile.drag_linear, vol.profile.drag_quadratic)
+	_undo_redo.push_action("Arrastre de agua", func():
+		if vol.profile != null:
+			vol.profile.drag_linear = before_drag.x
+			vol.profile.drag_quadratic = before_drag.y
+	, func():
+		if vol.profile != null:
+			vol.profile.drag_linear = after_drag.x
+			vol.profile.drag_quadratic = after_drag.y
+	)
+
+## Undo de un cambio de oleaje (Agua F3).
+func _push_water_waves_undo(vol, before_waves: bool) -> void:
+	if vol == null or vol.profile == null:
+		return
+	var after_waves: bool = vol.profile.waves_enabled
+	_undo_redo.push_action("Oleaje de agua", func():
+		if vol.profile != null: vol.profile.waves_enabled = before_waves
+	, func():
+		if vol.profile != null: vol.profile.waves_enabled = after_waves
+	)
+
 func _sync_water_info(target) -> void:
 	if _hud == null:
 		return
 	var mode_tag: String = "Área (paredes %s)" % ("ON" if _water_tool.area_walls_enabled else "OFF") if _water_tool.water_mode == WaterToolScript.WaterMode.AREA else "Rellenar hueco (horneado)"
 	if target == null:
-		_hud.set_info_text("🌊 [%s] | [M]: modo | [B]: paredes | Clic: colocar | Scroll: %.0fm" % [mode_tag, _water_tool.pending_footprint])
+		_hud.set_info_text("🌊 [%s] | [M]: modo | [B]: paredes | [C]: corriente | [V]: arrastre | [O]: oleaje | Scroll: %.0fm" % [mode_tag, _water_tool.pending_footprint])
 	elif target.mode == 1:
-		_hud.set_info_text("🌊 Cuenca horneada Y=%.1fm | Vol %.0f m³ | Alt+Scroll: nivel | Clic der: borrar" % [
-			target.profile.level_y, target.basin_volume_m3
+		_hud.set_info_text("🌊 Cuenca Y=%.1fm | Vol %.0f m³ | Corr %.1f m/s [C] | Olas: %s [O] | [V]: arrastre | Clic der: borrar" % [
+			target.profile.level_y, target.basin_volume_m3, target.profile.current_velocity.length(),
+			("ON" if target.profile.waves_enabled else "OFF")
 		])
 	else:
-		_hud.set_info_text("🌊 Área Y=%.1fm | Huella %.0fm | Paredes: %s [B] | [M]: modo | Clic der: borrar" % [
-			target.profile.level_y, target.get_footprint().x, ("ON" if target.show_walls else "OFF")
+		_hud.set_info_text("🌊 Área Y=%.1fm | Huella %.0fm | Corr %.1f m/s [C] | Drag %.1f/%.2f [V] | Olas: %s [O] | Paredes %s [B]" % [
+			target.profile.level_y, target.get_footprint().x,
+			target.profile.current_velocity.length(),
+			target.profile.drag_linear, target.profile.drag_quadratic,
+			("ON" if target.profile.waves_enabled else "OFF"),
+			("ON" if target.show_walls else "OFF")
 		])
 
 func _handle_left_click(hit_pos: Vector3) -> void:

@@ -167,7 +167,7 @@ extends Resource
 
 @export_group("Respuesta")
 @export var drag_linear: float = 1.6       # Coef. de arrastre sumergido
-@export var drag_quadratic: float = 0.35   # Término v² (ref. GlobalWaterDragPow)
+@export var drag_quadratic: float = 0.05   # Término v² (calibrado para no volar la sim)
 @export var current_velocity: Vector3 = Vector3.ZERO
 ```
 
@@ -226,43 +226,71 @@ func _estimate_submersion() -> float:
 
 ### F2 — Arrastre y corriente
 
+> **Estado (rama `feature/water-f2-f4-and-arcade-a4`):** implementado el núcleo
+> físico en `water/water_forces.gd` (arrastre relativo a la corriente,
+> descompuesto en longitudinal/lateral/vertical) y expuesto en el editor con
+> `[C]` corriente y `[V]` viscosidad. Cubierto por
+> `tests/physical/test_water_f2_drag.gd`.
+
 **Entrega:**
 - `current_at()` con `current_velocity` del perfil.
-- Arrastre lineal + cuadrático dentro del agua.
+- Arrastre lineal + cuadrático dentro del agua, relativo a la corriente.
+- `drag_lateral_multiplier` / `drag_vertical_multiplier` en `WaterProfile`.
 - El vehículo pierde velocidad al entrar, la recupera al salir.
 
 **Aceptación:**
 - Cruzar un volumen con corriente desplaza lateralmente el vehículo de forma medible.
 - La velocidad máxima sumergida es sensiblemente menor que en seco.
+- Un bote sin empuje converge a `current_velocity` (~2 m/s en el test).
 
 **Riesgo:** medio. El arrastre es fácil de dejar demasiado fuerte y hacer que conducir en agua sea desagradable.
 
 ### F3 — Oleaje
 
+> **Estado (rama `feature/water-f2-f4-and-arcade-a4`):** implementado con dos
+> senos direccionales (`water/water_waves.gd`) y su réplica exacta en
+> `water/water_wave_surface.gdshader`. `WaterVolume` comparte `wave_time`
+> entre física y shader. Editor: `[O]` alterna olas en el volumen bajo el
+> cursor. Cubierto por `tests/physical/test_water_f3_waves.gd`.
+
 **Entrega:**
-- `waves_enabled` con seno superpuesto + `FastNoiseLite`.
-- `surface_normal` calculada por diferencias finitas (para que los bloques se inclinen con la ola).
-- `current_at()` devuelve también la componente horizontal de la ola.
+- `waves_enabled` con seno direccional doble + `wave_direction`.
+- `surface_normal` calculada por diferencias finitas de la MISMA `h`.
+- Superficie visual desplazada por shader con el mismo reloj (AREA subdividida;
+  BASIN usa su rejilla horneada).
+- `wave_noise` queda reservado: el ruido no serializable rompería la sincronía.
+- **Pendiente opcional:** corriente orbital horizontal de la ola; hoy
+  `current_at()` sólo devuelve `current_velocity`.
 
 **Aceptación:**
 - Un barco parado oscila verticalmente con amplitud cercana a `wave_height`.
 - La normal de superficie se desvía de +Y de forma medible en el seno de la ola.
+- Con `waves_enabled = false` todo se comporta como F1 (offset 0, normal UP).
 
 **Riesgo:** medio-alto. Aquí es donde Trailmakers tiene más sistema (`CircularWaveCount`, `WaveShape`, `WaveRotationOffset`). Recomiendo empezar con **una** onda direccional + ruido, no con ondas circulares superpuestas.
 
 ### F4 — Presentación y peligro
 
+> **Estado (rama `feature/water-f2-f4-and-arcade-a4`):** implementado en
+> `water/water_splash_fx.gd` (partículas + audio PCM procedural),
+> `water/water_wake_fx.gd` (estela de los bloques 401/402), giro del `Rotor`
+> de las hélices por throttle y aviso/reinicio al spawn para `is_dangerous`.
+> Cubierto por `tests/physical/test_water_f4_presentation.gd`.
+
 **Entrega:**
-- Splash al entrar (`area_entered` + velocidad vertical).
-- Partículas de estela opcionales.
-- `is_dangerous`: daño por tiempo sumergido + bloqueo de construcción.
-- Sombreado/niebla bajo el agua (opcional).
+- Splash al cruzar la lámina (`depth <= 0 → > 0`) proporcional a la velocidad.
+- Estela de espuma vinculada a `PART_WATER_TURBINE (401)` y
+  `PART_OUTBOARD_MOTOR (402)` cuando `submerged == true`.
+- `is_dangerous`: aviso en HUD y reinicio al spawn tras 1.5 s sumergido.
+- Hélices de 401/402 giran proporcionalmente al throttle.
 
 **Aceptación:**
 - Entrar al agua a velocidad alta dispara splash proporcional a la velocidad.
-- Agua peligrosa drena vida a un ritmo configurable.
+- Agua peligrosa avisa en el HUD y devuelve el vehículo al spawn.
+- Sin `waves_enabled` ni perfiles peligrosos, el comportamiento previo no cambia.
 
-**Riesgo:** bajo para splash, medio para FX de superficie.
+**Pendiente opcional:** drenaje de vida configurable (no existe sistema de
+salud en el proyecto; el reinicio al spawn cubre el contrato actual).
 
 ---
 

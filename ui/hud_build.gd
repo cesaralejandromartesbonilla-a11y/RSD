@@ -719,13 +719,14 @@ func set_drive_mode_hints() -> void:
 		_info_label.text = "[WASD / Flechas] Conducir    [Espacio] Freno    [Space] Volver a Construir"
 		_info_label.add_theme_color_override("font_color", Color(0.55, 0.85, 0.55))
 
-func update_drive_telemetry(ratio_str: String, rpm: float, torque_nm: float, speed_kmh: float = 0.0, power_band: String = "", steer_info: String = "", aero_info: String = "", surface_info: String = "") -> void:
+func update_drive_telemetry(ratio_str: String, rpm: float, torque_nm: float, speed_kmh: float = 0.0, power_band: String = "", steer_info: String = "", aero_info: String = "", surface_info: String = "", water_info: String = "") -> void:
 	if _info_label != null:
 		var steer_suffix: String = (" | " + steer_info) if not steer_info.is_empty() else ""
 		var aero_suffix: String = (" | " + aero_info) if not aero_info.is_empty() else ""
 		var surf_suffix: String = (" | " + surface_info) if not surface_info.is_empty() else ""
-		_info_label.text = "🏎️ %3.0f km/h  |  %4d RPM  |  %s  |  %4.0f Nm%s%s%s" % [
-			speed_kmh, int(rpm), ratio_str, torque_nm, steer_suffix, aero_suffix, surf_suffix
+		var water_suffix: String = (" | " + water_info) if not water_info.is_empty() else ""
+		_info_label.text = "🏎️ %3.0f km/h  |  %4d RPM  |  %s  |  %4.0f Nm%s%s%s%s" % [
+			speed_kmh, int(rpm), ratio_str, torque_nm, steer_suffix, aero_suffix, surf_suffix, water_suffix
 		]
 		_info_label.add_theme_color_override("font_color", Color(0.4, 0.95, 0.7))
 

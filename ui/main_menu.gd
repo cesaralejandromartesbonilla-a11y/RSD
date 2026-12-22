@@ -11,11 +11,15 @@ signal terrain_mode_requested()
 signal drive_mode_requested()
 signal fuel_consumption_toggled(enabled: bool)
 signal physics_mode_selected(mode: String)
+signal game_feel_changed(settings: Dictionary)
 signal quit_requested()
 
 var _root: Control
 var _chk_fuel: CheckBox
 var _opt_physics: OptionButton
+var _game_feel_panel: PanelContainer
+var _game_feel_sliders: Dictionary = {}
+var _game_feel_labels: Dictionary = {}
 
 func _ready() -> void:
 	layer = 30
@@ -35,6 +39,15 @@ func set_fuel_consumption_enabled(enabled: bool) -> void:
 func set_physics_mode(mode: String) -> void:
 	if _opt_physics != null:
 		_opt_physics.select(1 if mode == "arcade" else 0)
+
+## Aplica los ajustes de game feel a los sliders sin reemitir la señal.
+func set_game_feel(settings: Dictionary) -> void:
+	for key in ["steer_sensitivity", "air_control", "suspension_stiffness"]:
+		var slider: HSlider = _game_feel_sliders.get(key, null)
+		if slider == null:
+			continue
+		slider.set_value_no_signal(float(settings.get(key, slider.value)))
+		_update_game_feel_label(key, slider.value)
 
 func _build_ui() -> void:
 	_root = Control.new()
@@ -168,6 +181,18 @@ func _build_ui() -> void:
 	var vsep2 := VSeparator.new()
 	opt_row.add_child(vsep2)
 
+	var btn_feel := Button.new()
+	btn_feel.text = "🎛️ Game Feel"
+	btn_feel.focus_mode = Control.FOCUS_NONE
+	btn_feel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn_feel.custom_minimum_size = Vector2(120, 30)
+	btn_feel.tooltip_text = "Sensibilidad de dirección, control aéreo y rigidez de suspensión (Arcade)"
+	btn_feel.pressed.connect(_toggle_game_feel_panel)
+	opt_row.add_child(btn_feel)
+
+	var vsep3 := VSeparator.new()
+	opt_row.add_child(vsep3)
+
 	var btn_quit := Button.new()
 	btn_quit.text = "Salir"
 	btn_quit.focus_mode = Control.FOCUS_NONE
@@ -175,6 +200,89 @@ func _build_ui() -> void:
 	btn_quit.custom_minimum_size = Vector2(84, 30)
 	btn_quit.pressed.connect(func() -> void: quit_requested.emit())
 	opt_row.add_child(btn_quit)
+
+	# ── Panel de ajustes rápidos de game feel (Arcade A4) ──────────────────
+	_game_feel_panel = PanelContainer.new()
+	_game_feel_panel.name = "GameFeelPanel"
+	_game_feel_panel.visible = false
+	var gf_style := StyleBoxFlat.new()
+	gf_style.bg_color = Color(0.05, 0.07, 0.11, 0.94)
+	gf_style.border_color = Color(0.30, 0.42, 0.58, 0.8)
+	gf_style.set_border_width_all(1)
+	gf_style.set_corner_radius_all(12)
+	gf_style.content_margin_left = 20.0
+	gf_style.content_margin_right = 20.0
+	gf_style.content_margin_top = 10.0
+	gf_style.content_margin_bottom = 10.0
+	_game_feel_panel.add_theme_stylebox_override("panel", gf_style)
+	outer.add_child(_game_feel_panel)
+
+	var gf_box := VBoxContainer.new()
+	gf_box.add_theme_constant_override("separation", 6)
+	_game_feel_panel.add_child(gf_box)
+
+	var gf_title := Label.new()
+	gf_title.text = "🎛️ Game Feel (Modo Arcade)"
+	gf_title.add_theme_font_size_override("font_size", 14)
+	gf_title.add_theme_color_override("font_color", Color(0.82, 0.90, 1.0))
+	gf_box.add_child(gf_title)
+
+	_add_game_feel_slider(gf_box, "steer_sensitivity", "Dirección", 0.5, 1.5, 0.05)
+	_add_game_feel_slider(gf_box, "air_control", "Control aéreo", 0.0, 2.0, 0.05)
+	_add_game_feel_slider(gf_box, "suspension_stiffness", "Suspensión", 0.6, 1.6, 0.05)
+
+func _add_game_feel_slider(parent: VBoxContainer, key: String, label_text: String, min_v: float, max_v: float, step: float) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(120, 0)
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", Color(0.70, 0.78, 0.90))
+	row.add_child(lbl)
+
+	var slider := HSlider.new()
+	slider.min_value = min_v
+	slider.max_value = max_v
+	slider.step = step
+	slider.value = 1.0
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.custom_minimum_size = Vector2(220, 0)
+	slider.focus_mode = Control.FOCUS_NONE
+	row.add_child(slider)
+
+	var value_lbl := Label.new()
+	value_lbl.custom_minimum_size = Vector2(48, 0)
+	value_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_lbl.add_theme_font_size_override("font_size", 13)
+	value_lbl.add_theme_color_override("font_color", Color(0.55, 0.90, 0.72))
+	row.add_child(value_lbl)
+
+	_game_feel_sliders[key] = slider
+	_game_feel_labels[key] = value_lbl
+	slider.value_changed.connect(func(v: float) -> void:
+		_update_game_feel_label(key, v)
+		_emit_game_feel()
+	)
+	_update_game_feel_label(key, slider.value)
+
+func _update_game_feel_label(key: String, value: float) -> void:
+	var lbl: Label = _game_feel_labels.get(key, null)
+	if lbl != null:
+		lbl.text = "%.2f" % value
+
+func _emit_game_feel() -> void:
+	var settings := {}
+	for key in _game_feel_sliders:
+		var slider: HSlider = _game_feel_sliders[key]
+		settings[key] = slider.value
+	game_feel_changed.emit(settings)
+
+func _toggle_game_feel_panel() -> void:
+	if _game_feel_panel != null:
+		_game_feel_panel.visible = not _game_feel_panel.visible
 
 func _create_mode_card(
 	icon_text: String,

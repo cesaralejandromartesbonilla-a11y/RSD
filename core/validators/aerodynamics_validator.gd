@@ -242,6 +242,17 @@ func _evaluate_aero_properties(cfg: PartConfig, min_y: int) -> Dictionary:
 		return {"cd": DEFAULT_FLAT_CD, "cl": 0.0, "is_dirty": false, "role": "flat_block", "is_solid": true}
 	var pt: int = cfg.part_type
 
+	# 0. Superficies de control T3 (388..390).
+	# AUTORIDAD ÚNICA (Arcade A4): el drag y el downforce del spoiler los aplica
+	# su ForceProvider en runtime, en el punto de montaje. El validador sólo
+	# aporta la silueta aerodinámica: Cd ~0 y Cl 0 para no duplicar fuerzas.
+	# Ailerón (388) y deriva (389) sólo generan pares de control; se modelan
+	# como placas delgadas con un Cd residual.
+	if pt == PartEnums.PartType.PART_AILERON or pt == PartEnums.PartType.PART_WING_FIN:
+		return {"cd": 0.05, "cl": 0.0, "is_dirty": false, "role": "control_surface", "is_solid": false}
+	if pt == PartEnums.PartType.PART_SPOILER:
+		return {"cd": 0.0, "cl": 0.0, "is_dirty": false, "role": "spoiler", "is_solid": false}
+
 	# 1. Componentes mecánicos y chasis
 	if not PartData.is_aero_surface(pt):
 		if PartData.is_wheel(pt):
