@@ -13,9 +13,12 @@ $physicalFiles = Get-ChildItem -Path "tests\physical" -Filter "test_*.gd" | Wher
 $failed = 0
 foreach ($f in $files) {
     Write-Host ">>> Running $($f.Name)..." -ForegroundColor Cyan
-    & $godot --headless --script $f.FullName
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "FAILED: $($f.Name)" -ForegroundColor Red
+    $out = & $godot --headless --script $f.FullName 2>&1
+    $code = $LASTEXITCODE
+    $out | ForEach-Object { Write-Host $_ }
+    $scriptErrs = $out | Select-String -Pattern "SCRIPT ERROR|Parse Error"
+    if ($code -ne 0 -or $scriptErrs) {
+        Write-Host "FAILED: $($f.Name) (exit=$code)" -ForegroundColor Red
         $failed++
     }
 }

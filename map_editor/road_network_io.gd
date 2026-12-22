@@ -80,8 +80,8 @@ static func serialize_roads(completed_roads: Array, current_road: Dictionary, de
 		})
 	return out
 
-static func deserialize_roads(roads_data: Array, presets: Array, default_use_v3: bool) -> Array:
-	var result: Array = []
+static func deserialize_roads(roads_data: Array, presets: Array, default_use_v3: bool) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
 	for r in roads_data:
 		if r is Dictionary and r.has("waypoints"):
 			var wps: Array[Vector3] = []

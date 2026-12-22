@@ -285,12 +285,20 @@ func _physics_process(delta: float) -> void:
 	var brake: bool = inp["brake"]
 	var throttle_abs: float = absf(throttle)
 
-	# 1. Dirección
+	# 1. Dirección (con canal opcional steer_scale de PART_STEER_SQUEEZER 393)
+	var b_chassis_pre: Basis = chassis.global_transform.basis if chassis.is_inside_tree() else chassis.transform.basis
+	var fwd_speed_pre: float = absf(chassis.linear_velocity.dot(-b_chassis_pre.z))
+	var steer_scale: float = 1.0
+	if not block_providers.is_empty():
+		for prov in block_providers:
+			if prov != null and prov.has_method("get_steer_scale"):
+				steer_scale = minf(steer_scale, float(prov.get_steer_scale(fwd_speed_pre)))
 	var steer_res := backend.apply_steering(volante, steer_joints, relay_steer_joints, input_bus, {
 		"steer_speed": steer_speed,
 		"auto_center": auto_center,
 		"return_speed": return_speed,
 		"steer_force": steer_force,
+		"steer_scale": steer_scale,
 	})
 	steer_angle_display = steer_res.get("display", steer_angle_display)
 

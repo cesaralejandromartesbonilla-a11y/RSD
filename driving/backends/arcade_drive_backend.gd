@@ -60,7 +60,8 @@ func apply_steering(
 ) -> Dictionary:
 	var steer_spd: float = float(cfg.get("steer_speed", 5.0)) * 1.4
 	var ret_spd: float = float(cfg.get("return_speed", 8.0)) * 1.3
-	var max_rad: float = deg_to_rad(max_steer_deg)
+	var steer_scale: float = clampf(float(cfg.get("steer_scale", 1.0)), 0.1, 1.0)
+	var max_rad: float = deg_to_rad(max_steer_deg * steer_scale)
 	var target_rad: float = -steer_input * max_rad
 	var rate: float = steer_spd if absf(steer_input) > 0.05 else ret_spd
 	steer_angle_rad = move_toward(steer_angle_rad, target_rad, rate * (1.0 / 60.0))

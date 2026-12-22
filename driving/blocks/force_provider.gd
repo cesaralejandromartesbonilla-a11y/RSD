@@ -56,6 +56,12 @@ func apply(_delta: float, _state: Dictionary) -> void:
 func get_telemetry() -> Dictionary:
 	return {}
 
+## Canal opcional de asistencia de dirección (1.0 = sin recorte).
+## Sobrescrito por SteerSqueezerProvider (PartType 393) para escalar el ángulo
+## máximo de giro a alta velocidad.
+func get_steer_scale(_speed_mps: float) -> float:
+	return 1.0
+
 # ─── Utilidades compartidas ────────────────────────────────────────────────
 
 ## Dirección de empuje del bloque en espacio de mundo.

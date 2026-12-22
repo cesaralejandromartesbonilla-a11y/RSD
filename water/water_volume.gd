@@ -155,8 +155,31 @@ func configure_box(center_xz: Vector3, size: Vector3) -> CollisionShape3D:
 	# nodo aún puede no estar añadido, así que escribimos `position` (que en un
 	# padre sin transformar es equivalente) y explicitamos la cache.
 	position = Vector3(center_xz.x, level, center_xz.z)
+	_update_preview_mesh(box.size)
 	invalidate_bounds()
 	return shape_node
+
+## Actualiza una lámina translúcida de vista previa en `y = 0` local
+## (coincide con `profile.level_y`) para que el agua sea visible tanto en el
+## editor de terreno como en conducción.
+func _update_preview_mesh(box_size: Vector3) -> void:
+	var mi := get_node_or_null("WaterSurfaceMesh") as MeshInstance3D
+	if mi == null:
+		mi = MeshInstance3D.new()
+		mi.name = "WaterSurfaceMesh"
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(0.12, 0.48, 0.78, 0.45)
+		mat.roughness = 0.12
+		mat.metallic = 0.08
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(box_size.x, box_size.z)
+	mi.mesh = plane
+	mi.position = Vector3.ZERO
 
 ## AABB del volumen en coordenadas de mundo.
 func get_bounds() -> AABB:

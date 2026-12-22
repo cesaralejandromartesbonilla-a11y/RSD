@@ -253,10 +253,10 @@ generación procedural, biomas y (nuevo) agua.
 | ID | Decisión | Estado | Recomendación |
 | :--- | :--- | :--- | :--- |
 | **D1** | ¿El drag del spoiler se invierte con el montaje? | Abierta | **No.** Oponerse al movimiento es la única lectura coherente; ya evitó un exploit |
-| **D2** | `PART_STEER_SQUEEZER` (393) calcula `steer_scale` pero no lo aplica al steering | 🔴 **Abierta** | Requiere abrir un canal `steer_scale` en el contrato y aplicarlo en `apply_steering` |
+| **D2** | `PART_STEER_SQUEEZER` (393) calcula `steer_scale` pero no lo aplica al steering | ✅ **Resuelta** | Canal `get_steer_scale()` en `ForceProvider`, cableado en `DriveController` → `SimDriveBackend` y `ArcadeDriveBackend` |
 | **D3** | Detección de agua | ✅ **Resuelta** por F1 | `WaterVolume.query_at` es la autoridad única |
 | **D4** | Contención vertical del agua | ✅ **Resuelta** | Huella horizontal, Y ilimitada, `size.y` sólo para `submerged_fraction` |
-| **D5** | `project.godot` declara `4.7`, binario es `4.6` | 🔴 Abierta | Corregir el literal o actualizar el binario |
+| **D5** | `project.godot` declara `4.7`, binario es `4.6` | ✅ **Resuelta** | Actualizado a `4.6` en `project.godot:20` |
 
 ---
 
@@ -271,8 +271,8 @@ generación procedural, biomas y (nuevo) agua.
 | 5 | Vasos comunicantes hidráulicos | Sin marca de paridad |
 | 6 | Componentes de montacargas / pallet | Sin caso de uso |
 | 7 | Deflexión torsional (chasis flexibles) | Contradice el cuerpo rígido único |
-| 8 | `Array[Dictionary]` en `deserialize_roads` | Preexistente; el test lo oculta con `EXIT=0` |
-| 9 | Preview visual del agua en el editor | F1 entregó sólo telemetría |
+| 8 | `Array[Dictionary]` en `deserialize_roads` | ✅ Resuelto (`road_network_io.gd:83` + guard en `run_all_tests.ps1`) |
+| 9 | Preview visual del agua en el editor | ✅ Resuelto (`WaterSurfaceMesh` translúcido en `water_volume.gd`) |
 | 10 | Agente de agua dejó `dbg_tmp.gd` en la raíz | ✅ Eliminado |
 
 ---

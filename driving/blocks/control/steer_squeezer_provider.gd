@@ -3,13 +3,9 @@
 ## Modela el SteeringInputSqueezer de Trailmakers: reduce el ángulo máximo de
 ## dirección a alta velocidad para estabilizar el vehículo.
 ##
-## IMPORTANTE — alcance actual (documentado a propósito):
-##   Este provider NO aplica fuerza ni par. El contrato de ForceProvider no
-##   permite alterar la dirección: `DriveController.apply_steering()` y
-##   `ArcadeDriveBackend.apply_steering()` están congelados en esta ola, y
-##   `force_provider.gd` no expone ningún canal de escritura hacia el steering.
-##   Por tanto el cálculo se implementa aquí y se publica por telemetría; la
-##   integración con el backend queda PENDIENTE.
+## Integrado con el canal `get_steer_scale(speed_mps)` de ForceProvider:
+## `DriveController` combina los providers activos y pasa `steer_scale` a
+## `SimDriveBackend.apply_steering()` y `ArcadeDriveBackend.apply_steering()`.
 ##
 ## Mapeo de propiedades (NO se reescala force_output):
 ##   • curve_speed (22.0) → velocidad [m/s] a la que empieza a recortarse.

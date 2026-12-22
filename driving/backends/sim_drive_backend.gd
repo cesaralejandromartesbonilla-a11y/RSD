@@ -7,6 +7,8 @@ extends "res://driving/backends/drive_backend.gd"
 
 const DriveWheelUtils = preload("res://driving/drive_wheel_utils.gd")
 
+var _max_steer_deg: float = 30.0
+
 func get_backend_id() -> String:
 	return "sim"
 
@@ -17,6 +19,7 @@ func on_ready(ctx: Dictionary) -> void:
 			DriveWheelUtils.set_motor_active(joint as HingeJoint3D, false)
 
 	var max_steer_deg: float = float(ctx.get("max_steer_angle_deg", 30.0))
+	_max_steer_deg = max_steer_deg
 	var limite_rad: float = deg_to_rad(max_steer_deg)
 	var steer_joints: Array = ctx.get("steer_joints", [])
 	for joint in steer_joints:
@@ -38,6 +41,8 @@ func apply_steering(
 	var auto_center: bool = bool(cfg.get("auto_center", true))
 	var return_speed: float = float(cfg.get("return_speed", 8.0))
 	var steer_force: float = float(cfg.get("steer_force", 1500.0))
+	var steer_scale: float = clampf(float(cfg.get("steer_scale", 1.0)), 0.1, 1.0)
+	var limite_rad: float = deg_to_rad(_max_steer_deg * steer_scale)
 
 	var active_count: int = 0
 	var first_deg: float = 0.0
@@ -49,6 +54,8 @@ func apply_steering(
 		if not is_instance_valid(joint):
 			continue
 		active_count += 1
+		joint.set_param(HingeJoint3D.PARAM_LIMIT_LOWER, -limite_rad)
+		joint.set_param(HingeJoint3D.PARAM_LIMIT_UPPER, limite_rad)
 		var joint_steer_val: float = _resolve_joint_steer(joint, steer_input, input_bus)
 		var vel: float = 0.0
 		var mangueta := joint.get_node_or_null(joint.node_b) as Node3D
