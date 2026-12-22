@@ -296,16 +296,37 @@ func get_occupied_voxels() -> Array[Vector3i]:
 		return result
 
 	if PartData.is_structure(part_type):
-		# Bloque de chasis o viga extensible con túnel pasante central a lo largo del eje primario (w)
-		var length: int = clampi(length_in_voxels, 3, PartData.MAX_EXTENDED_LENGTH) if length_in_voxels > 3 else 3
-		var half_len: int = length / 2
-		for i in range(length):
-			var w: int = i - half_len
-			for u in range(-1, 2):
-				for v in range(-1, 2):
-					if u == 0 and v == 0:
-						continue # Túnel pasante libre
-					result.append(position + u * right + v * up + w * fwd)
+		# Volumen sólido = footprint (ancho_X, alto_Y, largo_Z) en BLOQUES de
+		# grid, cada bloque de PartData.SUBDIVISIONS micro-voxeles por eje, y un
+		# ÚNICO túnel central pasante (u == 0, v == 0) a lo largo del eje
+		# primario (w), igual que el bloque de chasis estándar.
+		#
+		# Con el footprint por defecto (1,1,1) esto da 3x3x3 - túnel 1x1x3 = 24
+		# micro-voxeles: exactamente el mismo conjunto que generaba la rama
+		# anterior, por lo que TODAS las piezas 0..377 conservan su geometría.
+		var fp: Vector3i = PartData.get_footprint(part_type)
+		var sub: int = PartData.SUBDIVISIONS
+		var span_u: int = maxi(fp.x, 1) * sub
+		var span_v: int = maxi(fp.y, 1) * sub
+		var span_w: int = maxi(fp.z, 1) * sub
+		# El eje axial admite extensión por `length_in_voxels` (vigas
+		# extensibles): nunca encoge la huella declarada, solo la alarga.
+		var requested: int = clampi(length_in_voxels, 3, PartData.MAX_EXTENDED_LENGTH)
+		span_w = maxi(span_w, requested)
+		var base_u: int = -span_u / 2
+		var base_v: int = -span_v / 2
+		var base_w: int = -span_w / 2
+		# Orden idéntico al de la rama original (w exterior, luego u, luego v)
+		# para que el caso default sea byte-idéntico también en orden de array.
+		for w in range(span_w):
+			var lw: int = base_w + w
+			for u in range(span_u):
+				var lu: int = base_u + u
+				for v in range(span_v):
+					var lv: int = base_v + v
+					if lu == 0 and lv == 0:
+						continue # Túnel pasante único (eje coaxial libre)
+					result.append(position + lu * right + lv * up + lw * fwd)
 		return result
 
 	if PartData.is_weight(part_type):

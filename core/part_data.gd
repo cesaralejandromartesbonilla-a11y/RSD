@@ -29,6 +29,20 @@ class PhysicsProps:
 	var gear_radius:   int  = 0      ## radio en unidades de grid (0 si no es engranaje)
 	var category: int = 255          ## PartCategory
 
+	# ─── Bloques de fuerza (Wave 0 — Trailmakers parity) ────────────────────
+	## Magnitud principal del bloque (N de empuje / N·m de par). 0.0 si la pieza
+	## no es un bloque de fuerza.
+	var force_output:  float = 0.0
+	## Velocidad característica: para jets y hélices, la velocidad a la que el
+	## empuje cae a la mitad. Para hover, la altura ideal de flotación (m).
+	var curve_speed:   float = 0.0
+	## Alcance/radio efectivo en metros (hover: largo del raycast).
+	var effect_radius: float = 0.0
+	## Huella de la pieza en BLOQUES de grid: (ancho_X, alto_Y, largo_Z).
+	## El largo en Z lo sobrescribe `PartConfig.length_in_voxels` cuando es un
+	## extensor o un eje. Por defecto 1x1x1 (un bloque estándar).
+	var footprint: Vector3i = Vector3i(1, 1, 1)
+
 	func _init(m: float, hp: float, cat: int) -> void:
 		mass = m; max_health = hp; category = cat
 
@@ -195,6 +209,130 @@ static func _build_table() -> void:
 
 	var p_trophy := PhysicsProps.new(2.2, 160.0, 2) # PART_SUSPENSION_TROPHY (MECHANICS)
 	_table[377] = p_trophy
+
+	_build_force_blocks()
+
+## ── Bloques de fuerza (Wave 0) ─────────────────────────────────────────────
+## Todos son estructurales (aportan masa y volumen al chasis) y además
+## declaran force_output / curve_speed / effect_radius. El comportamiento en
+## runtime lo implementa cada ForceProvider de driving/blocks/*.
+##
+## `footprint` = (ancho_X, alto_Y, largo_Z) en BLOQUES de grid, donde cada
+## bloque es una sección 3x3 de micro-voxeles con túnel pasante (igual que un
+## bloque de chasis estándar, `PartData.SUBDIVISIONS` micro-voxeles por eje).
+## `PartConfig.get_occupied_voxels()` lo expande; `(1,1,1)` es la huella
+## estándar de todas las piezas 0..377 y NO debe cambiarse nunca.
+static func _build_force_blocks() -> void:
+	# T1 — Propulsión (380..384)
+	var p_jet := PhysicsProps.new(2.0, 140.0, 4)         # PART_JET_ENGINE
+	p_jet.is_structure = true
+	p_jet.force_output = 2600.0
+	p_jet.curve_speed = 55.0
+	p_jet.footprint = Vector3i(1, 1, 3)                  # cuerpo alargado: 3 bloques de largo (tobera trasera)
+	_table[380] = p_jet
+
+	var p_gimbal := PhysicsProps.new(2.4, 150.0, 4)      # PART_JET_GIMBAL
+	p_gimbal.is_structure = true
+	p_gimbal.force_output = 2200.0
+	p_gimbal.curve_speed = 50.0
+	p_gimbal.footprint = Vector3i(2, 2, 2)               # carcasa 2x2 con anillo de vectorización
+	_table[381] = p_gimbal
+
+	var p_rocket := PhysicsProps.new(1.8, 120.0, 4)      # PART_ROCKET_ENGINE
+	p_rocket.is_structure = true
+	p_rocket.force_output = 4200.0
+	p_rocket.curve_speed = 70.0
+	p_rocket.footprint = Vector3i(1, 1, 3)               # cilindro largo 1x1x3
+	_table[382] = p_rocket
+
+	var p_prop := PhysicsProps.new(1.6, 130.0, 4)        # PART_PROP_BLOCK
+	p_prop.is_structure = true
+	p_prop.force_output = 1600.0
+	p_prop.curve_speed = 35.0
+	p_prop.footprint = Vector3i(1, 1, 2)                 # disco de hélice: 1 bloque de profundidad extra
+	_table[383] = p_prop
+
+	var p_thruster := PhysicsProps.new(0.6, 90.0, 4)     # PART_THRUSTER_SPACE
+	p_thruster.is_structure = true
+	p_thruster.force_output = 900.0
+	p_thruster.curve_speed = 25.0
+	p_thruster.footprint = Vector3i(1, 1, 1)             # tobera pequeña: bloque estándar
+	_table[384] = p_thruster
+
+	# T2 — Sustentación / flotación (385..387)
+	var p_hover := PhysicsProps.new(2.2, 150.0, 4)       # PART_HOVER_BLOCK
+	p_hover.is_structure = true
+	p_hover.force_output = 9000.0                        # N máx a altura ideal
+	p_hover.curve_speed = 0.9                            # altura ideal (m)
+	p_hover.effect_radius = 1.6                          # largo del raycast (m)
+	p_hover.footprint = Vector3i(2, 1, 2)                # plato ancho (cojín de aire), bajo
+	_table[385] = p_hover
+
+	var p_balloon := PhysicsProps.new(0.8, 80.0, 4)      # PART_AIR_BALLOON
+	p_balloon.is_structure = true
+	p_balloon.force_output = 420.0                       # N de empuje constante
+	p_balloon.curve_speed = 0.0
+	p_balloon.footprint = Vector3i(2, 2, 2)              # envoltura esférica (2x2x2 bloques)
+	_table[386] = p_balloon
+
+	var p_float := PhysicsProps.new(1.2, 110.0, 4)       # PART_BUOYANCY_FLOAT
+	p_float.is_structure = true
+	p_float.force_output = 550.0                         # N de empuje a plena inmersión
+	p_float.effect_radius = 0.45                         # radio de volumen sumergido
+	p_float.footprint = Vector3i(1, 1, 2)                # flotador compacto alargado
+	_table[387] = p_float
+
+	# T3 — Superficies aerodinámicas de control (388..390)
+	var p_aileron := PhysicsProps.new(1.0, 90.0, 4)      # PART_AILERON
+	p_aileron.is_structure = true
+	p_aileron.force_output = 3200.0                      # N·m de par de alabeo
+	p_aileron.footprint = Vector3i(2, 1, 3)              # ala ancha y fina
+	_table[388] = p_aileron
+
+	var p_fin := PhysicsProps.new(1.1, 90.0, 4)          # PART_WING_FIN
+	p_fin.is_structure = true
+	p_fin.force_output = 2800.0                          # N·m de par de guiñada
+	p_fin.footprint = Vector3i(1, 3, 2)                  # deriva alta (3 bloques de alto)
+	_table[389] = p_fin
+
+	var p_spoiler := PhysicsProps.new(1.4, 100.0, 4)     # PART_SPOILER
+	p_spoiler.is_structure = true
+	p_spoiler.force_output = 1400.0                      # N de downforce base
+	p_spoiler.footprint = Vector3i(2, 1, 2)              # plano de downforce bajo y ancho
+	_table[390] = p_spoiler
+
+	# T4 — Control y game feel (391..393)
+	var p_gyro := PhysicsProps.new(1.8, 140.0, 4)        # PART_GYRO_STABILIZER
+	p_gyro.is_structure = true
+	p_gyro.force_output = 3.2                            # rigidez de enderezado
+	p_gyro.curve_speed = 1.8                             # amortiguación
+	p_gyro.footprint = Vector3i(2, 2, 2)                 # masa de giroscopio compacta y cúbica
+	_table[391] = p_gyro
+
+	var p_airctl := PhysicsProps.new(0.9, 100.0, 4)      # PART_AIR_CONTROL
+	p_airctl.is_structure = true
+	p_airctl.force_output = 950.0                        # N·m de par aéreo
+	p_airctl.footprint = Vector3i(1, 1, 1)               # bloque estándar
+	_table[392] = p_airctl
+
+	var p_squeezer := PhysicsProps.new(0.5, 80.0, 4)     # PART_STEER_SQUEEZER
+	p_squeezer.is_structure = true
+	p_squeezer.force_output = 0.55                       # fracción mínima de ángulo
+	p_squeezer.curve_speed = 22.0                        # m/s a la que empieza a recortar
+	p_squeezer.footprint = Vector3i(1, 1, 1)             # bloque estándar
+	_table[393] = p_squeezer
+
+	# T5 — Lógica y sensores (394..399) — sin efecto físico propio
+	for t in [394, 395, 396, 397, 398, 399]:
+		var p_logic := PhysicsProps.new(0.4, 60.0, 4)
+		p_logic.is_structure = true
+		p_logic.footprint = Vector3i(1, 1, 1)            # sensores/lógica: bloque estándar
+		_table[t] = p_logic
+
+## Huella de una pieza en BLOQUES de grid: (ancho_X, alto_Y, largo_Z).
+## `(1,1,1)` = un bloque estándar 3x3 micro-voxeles con túnel (default de 0..377).
+static func get_footprint(part_type: int) -> Vector3i:
+	return get_props(part_type).footprint
 
 static func _make_gear(mass: float, radius: int) -> PhysicsProps:
 	var p := PhysicsProps.new(mass, 100.0, 2)  # MECHANICS

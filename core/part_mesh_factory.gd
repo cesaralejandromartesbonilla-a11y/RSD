@@ -19,6 +19,7 @@ const SuspensionMeshBuilder = preload("res://core/meshes/suspension_mesh_builder
 const FactoryMachineMeshes = preload("res://core/meshes/factory_machine_meshes.gd")
 const FactoryLogisticsMeshes = preload("res://core/meshes/factory_logistics_meshes.gd")
 const ProceduralPartMeshes = preload("res://core/meshes/procedural_part_meshes.gd")
+const ForceBlocksMeshes = preload("res://core/meshes/force_blocks_meshes.gd")
 
 static var _beam_mesh_cache: Dictionary = {} # cache_key -> ArrayMesh
 
@@ -278,6 +279,19 @@ static func create_visual_node(config: PartConfig, cell_size: float) -> Node3D:
 	elif PartData.is_storage_hopper(config.part_type):
 		var hopper_node := create_storage_hopper_visual(cell_size)
 		root.add_child(hopper_node)
+		_apply_part_basis(root, config.direction, config.rotation)
+
+	elif ForceBlocksMeshes.owns(config.part_type):
+		# Bloques de fuerza (Wave 0, 380..399): identidad visual propia
+		var fb := ForceBlocksMeshes.create_visual(config.part_type, cell_size)
+		if fb != null:
+			root.add_child(fb)
+			_apply_part_basis(root, config.direction, config.rotation)
+			return root
+
+		# Fallback explícito: nunca caer al bloque de chasis por accidente
+		var block_fallback := create_chassis_block_visual(cell_size, 0, config.length_in_voxels, 0)
+		root.add_child(block_fallback)
 		_apply_part_basis(root, config.direction, config.rotation)
 
 	else:

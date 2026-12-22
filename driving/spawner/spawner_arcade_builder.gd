@@ -15,6 +15,7 @@ const ArcadeDriveBackend = preload("res://driving/backends/arcade_drive_backend.
 const ArcadeDriftFX = preload("res://driving/backends/arcade_drift_fx.gd")
 const SpawnerWheelRigBuilder = preload("res://driving/spawner/spawner_wheel_rig_builder.gd")
 const SpawnerAttachmentsBuilder = preload("res://driving/spawner/spawner_attachments_builder.gd")
+const BlockRegistry = preload("res://driving/blocks/block_registry.gd")
 
 static func build_arcade_vehicle(
 	chassis: RigidBody3D,
@@ -201,4 +202,22 @@ static func build_arcade_vehicle(
 	chassis.set_meta("has_wheels", not wheels.is_empty())
 	chassis.set_meta("gear_ratio", powertrain_res.total_ratio)
 	chassis.set_meta("physics_mode", "arcade")
+
+	# ── Bloques de fuerza (Wave 0): un único punto de extensión ────────────
+	# BlockRegistry devuelve [] si ningún track registró providers, así que
+	# este hook es un no-op hasta que T1..T5 añadan sus registros.
+	var force_providers := BlockRegistry.build_for(
+		typed_configs, chassis, centroid, micro_cell_size, input_bus
+	)
+	if not force_providers.is_empty():
+		BlockRegistry.setup_all(force_providers, {
+			"cell_size": cell_size,
+			"micro_cell_size": micro_cell_size,
+			"centroid": centroid,
+			"powertrain_result": powertrain_res,
+			"graph": graph,
+			"vehicle_root": vehicle_root,
+		})
+		ctrl.set_block_providers(force_providers)
+
 	return ctrl

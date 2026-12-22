@@ -219,4 +219,44 @@ enum PartType {
 	PART_FLUID_TANK       = 375,
 	PART_DATA_BRIDGE      = 376,
 	PART_SUSPENSION_TROPHY = 377,
+
+	# ─── Bloques de fuerza (Trailmakers parity — Wave 0) ────────────────────
+	# Rango reservado 380..399 para los tracks paralelos. Cada bloque declara
+	# aquí su ID y su propietario; los tracks NO editan este archivo.
+	#
+	#   T1 Propulsión  380..384
+	#   T2 Sustentación 385..387
+	#   T3 Aero        388..390
+	#   T4 Control     391..393
+	#   T5 Lógica      394..399
+
+	# T1 — Propulsión
+	PART_JET_ENGINE      = 380,  # Empuje directo en +eje local
+	PART_JET_GIMBAL      = 381,  # Empuje cartesiano 2 ejes (controlable por input)
+	PART_ROCKET_ENGINE   = 382,  # Empuje con curva de combustión corta
+	PART_PROP_BLOCK      = 383,  # Hélice: empuje axial proporcional a RPM
+	PART_THRUSTER_SPACE  = 384,  # Thruster de maniobra, empuje bajo continuo
+
+	# T2 — Sustentación / flotación
+	PART_HOVER_BLOCK     = 385,  # Fuerza vertical por raycast al suelo
+	PART_AIR_BALLOON     = 386,  # Empuje vertical constante (dirigible)
+	PART_BUOYANCY_FLOAT  = 387,  # Flotabilidad por volumen sumergido
+
+	# T3 — Superficies aerodinámicas de control
+	PART_AILERON         = 388,  # Alerón: par de alabeo
+	PART_WING_FIN        = 389,  # Deriva/estabilizador: par de guiñada
+	PART_SPOILER         = 390,  # Spoiler: downforce + drag aumentado
+
+	# T4 — Control y game feel
+	PART_GYRO_STABILIZER = 391,  # Auto-enderezado como bloque
+	PART_AIR_CONTROL     = 392,  # Par aéreo en Yaw/Pitch como bloque
+	PART_STEER_SQUEEZER  = 393,  # Asistencia de dirección a alta velocidad
+
+	# T5 — Lógica y sensores
+	PART_SENSOR_SPEED    = 394,
+	PART_SENSOR_ANGLE    = 395,
+	PART_SENSOR_ALTITUDE = 396,
+	PART_LOGIC_AND       = 397,
+	PART_LOGIC_OR        = 398,
+	PART_LOGIC_NOT       = 399,
 }
