@@ -45,6 +45,8 @@
 | **E5: Paridad y Agua** | `2026-12-21` | [`ROADMAP_PARALLEL_PARTITION.md`](../roadmaps/ROADMAP_PARALLEL_PARTITION.md) | Plan | ✅ Wave 0+1 cerradas | Congela contrato Wave 0 (`ForceProvider`, `BlockRegistry`) y particiona T1–T5 (`380..399`) en carpetas disjuntas sin conflictos de merge. |
 | **E5: Paridad y Agua** | `2026-12-21` | [`ROADMAP_SEED_WATER_SYSTEM.md`](../roadmaps/ROADMAP_SEED_WATER_SYSTEM.md) | Semilla | 🟡 F1+Ola 2 hechos | Define arquitectura `WaterVolume` (`query_at` O(1), contención XZ, `depth` con signo). F2 (arrastre/corriente), F3 (oleaje) y F4 (splash) pendientes. |
 | **E5: Paridad y Agua** | `2026-12-21` | [`PROJECT_STATE_MAP.md`](../reports/PROJECT_STATE_MAP.md) | Mapa | ✅ Vigente | Mapa maestro operativo: inventario `.gd`, tracks T1–T5, Agua F1, decisiones D1–D5 (D2/D5 ya cerradas en `946f706`), deuda y regla de oro de verificación. |
+| **E6: Siguientes Ramas** | `2026-12-21` | [`ROADMAP_SEED_WATER_POLISH_AND_ARCADE_A4.md`](../roadmaps/ROADMAP_SEED_WATER_POLISH_AND_ARCADE_A4.md) | Semilla | 🔴 Por iniciar | Semilla para `feature/water-f2-f4-and-arcade-a4`: corriente/arrastre, oleaje, splash/estelas, hélices giratorias y pulido Arcade A4. |
+| **E6: Siguientes Ramas** | `2026-12-21` | [`ROADMAP_SEED_MAIN_MENU_B_AND_ROUND2.md`](../roadmaps/ROADMAP_SEED_MAIN_MENU_B_AND_ROUND2.md) | Semilla | 🔴 Por iniciar | Semilla para `feature/menu-b-and-round2-world`: Menú Principal Opción B (escenas separadas), props/checkpoints/refinería fija y Ronda 2 de bloques. |
 
 ---
 
