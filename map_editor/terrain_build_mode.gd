@@ -26,8 +26,9 @@ const RoadNodeEditorScript = preload("res://map_editor/road_node_editor.gd")
 const RaceGateBuilderScript = preload("res://map_editor/race_gate_builder.gd")
 const RaceTimerHudScript = preload("res://driving/race_timer_hud.gd")
 const TerrainTactileQueueScript = preload("res://map_editor/terrain_tactile_queue.gd")
+const WaterToolScript = preload("res://map_editor/water_tool.gd")
 
-enum TerrainTool { SCULPT = 0, ROAD = 1, MINERALS = 2, GENERATE = 3, BIOME = 4 }
+enum TerrainTool { SCULPT = 0, ROAD = 1, MINERALS = 2, GENERATE = 3, BIOME = 4, WATER = 5 }
 const ORE_DISPLAY_NAMES := { &"iron_ore": "Hierro", &"copper_ore": "Cobre", &"coal": "Carbón" }
 
 @export var is_active: bool = false
@@ -86,6 +87,7 @@ var _last_road_drag_msec: int = 0
 var _road_editor = RoadNodeEditorScript.new()
 var _drag_road_base_positions: Dictionary = {}
 var _drag_road_start_world: Vector3 = Vector3.ZERO
+var _water_tool = WaterToolScript.new()
 
 func _ready() -> void:
 	if _cam_ctrl == null: _cam_ctrl = MapEditorCameraScript.new()
@@ -413,7 +415,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						print("[RaceGateLink] %s" % msg)
 						_emit_world_changed()
 				get_viewport().set_input_as_handled(); return
-		if ke.keycode >= KEY_1 and ke.keycode <= KEY_5:
+		if ke.keycode >= KEY_1 and ke.keycode <= KEY_6:
 			if _hud: _hud.select_tool(ke.keycode - KEY_1)
 			get_viewport().set_input_as_handled(); return
 		elif ke.keycode == KEY_TAB:
@@ -487,6 +489,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif _hovered_road_node.get("found", false):
 				_elevate_hovered_road_node(1.0 if wmb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0)
 				get_viewport().set_input_as_handled(); return
+
+	# ── Herramienta Agua (WATER) ──────────────────────────────────────────
+	# Se atiende ANTES que la cámara, pero SÓLO se consume el evento cuando la
+	# herramienta hace algo. Así, con el cursor fuera de todo volumen, el
+	# scroll sigue haciendo zoom y el clic derecho sigue orbitando.
+	if current_tool == TerrainTool.WATER and not is_structure_mode and event is InputEventMouseButton:
+		if _handle_water_mouse(event as InputEventMouseButton):
+			get_viewport().set_input_as_handled()
+			return
+
 
 	if _cam_ctrl and _cam_ctrl.handle_mouse_input(event, get_viewport()): return
 	if event is InputEventMouseMotion:
@@ -587,6 +599,85 @@ func _unhandled_input(event: InputEvent) -> void:
 					_commit_biome_stroke()
 				_commit_road_node_drag()
 
+## Gestiona los botones de ratón de la herramienta Agua.
+## Devuelve true si consumió el evento (la cámara no debe procesarlo).
+## Controles: Scroll = escalar huella; Alt+Scroll = mover level_y;
+## Clic derecho = borrar el volumen más cercano.
+func _handle_water_mouse(mb: InputEventMouseButton) -> bool:
+	if _world_root == null:
+		return false
+	var is_up: bool = mb.button_index == MOUSE_BUTTON_WHEEL_UP
+	var is_down: bool = mb.button_index == MOUSE_BUTTON_WHEEL_DOWN
+	if (is_up or is_down) and _last_hover_valid:
+		var dir: float = 1.0 if is_up else -1.0
+		var target = _water_tool.find_nearest(_world_root, _last_hover_pos)
+		if mb.alt_pressed:
+			# Alt+Scroll: mover la lámina del volumen bajo el cursor.
+			if target == null:
+				return false
+			var before_level: float = target.profile.level_y
+			_water_tool.adjust_level(target, dir)
+			_push_water_edit_undo("Nivel de agua", target, before_level)
+			_sync_water_info(target)
+			return true
+		# Scroll: escalar la huella (del volumen bajo el cursor o del default).
+		var before_fp: float = _water_tool.pending_footprint
+		var target_fp: float = target.get_footprint().x if target != null else 0.0
+		_water_tool.scale_volume(target, dir)
+		if target != null:
+			_push_water_size_undo("Escalar agua", target, target_fp)
+		_sync_water_info(target)
+		return true
+	if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+		# Sólo se consume si de verdad había un volumen que borrar; si no, el
+		# evento cae en la cámara y el usuario puede orbitar normalmente.
+		if _water_tool.remove_nearest(_world_root, _last_hover_pos):
+			_emit_world_changed(); _refresh_hover_preview()
+			if _hud: _hud.set_info_text("🌊 Volumen de agua eliminado")
+			return true
+	return false
+
+## Undo de un cambio de tamaño de un volumen concreto.
+func _push_water_size_undo(label: String, vol, before_footprint: float) -> void:
+	if vol == null:
+		return
+	_undo_redo.push_action(label, func():
+		var d: float = maxf(vol.get_bounds().size.y, WaterToolScript.MIN_DEPTH)
+		vol.configure_box(vol.get_center_xz(), Vector3(before_footprint, d, before_footprint))
+	, func():
+		var d: float = maxf(vol.get_bounds().size.y, WaterToolScript.MIN_DEPTH)
+		vol.configure_box(vol.get_center_xz(), Vector3(_water_tool.pending_footprint, d, _water_tool.pending_footprint))
+	)
+
+## Undo de un cambio de `level_y` de un volumen concreto.
+func _push_water_edit_undo(label: String, vol, before_level: float) -> void:
+	if vol == null:
+		return
+	var after_level: float = vol.profile.level_y
+	_undo_redo.push_action(label, func():
+		_set_water_level(vol, before_level)
+	, func():
+		_set_water_level(vol, after_level)
+	)
+
+func _set_water_level(vol, level: float) -> void:
+	if vol == null or vol.profile == null:
+		return
+	vol.profile.level_y = level
+	var fp: Vector2 = vol.get_footprint()
+	var d: float = maxf(vol.get_bounds().size.y, WaterToolScript.MIN_DEPTH)
+	vol.configure_box(vol.get_center_xz(), Vector3(fp.x, d, fp.y))
+
+func _sync_water_info(target) -> void:
+	if _hud == null:
+		return
+	if target == null:
+		_hud.set_info_text("🌊 Clic: colocar | Scroll: tamaño %.0fm | Alt+Scroll: nivel | Clic der: borrar" % _water_tool.pending_footprint)
+	else:
+		_hud.set_info_text("🌊 Nivel Y=%.1fm | Huella %.0fm | Scroll: escalar | Alt+Scroll: nivel | Clic der: borrar" % [
+			target.profile.level_y, target.get_footprint().x
+		])
+
 func _handle_left_click(hit_pos: Vector3) -> void:
 	if is_structure_mode and _structure_tool:
 		var before_st: Array[Dictionary] = _structure_tool.serialize()
@@ -635,6 +726,18 @@ func _handle_left_click(hit_pos: Vector3) -> void:
 					_emit_world_changed()
 			elif _chunk_manager and _chunk_manager.place_manual_mineral_vein(hit_pos, ore_id) != null:
 				_emit_world_changed()
+		TerrainTool.WATER:
+			var before_ws: Array = _water_tool.serialize(_world_root)
+			var vol = _water_tool.place_at(_world_root, hit_pos)
+			if vol != null:
+				var after_ws: Array = _water_tool.serialize(_world_root)
+				_undo_redo.push_action("Volumen de agua", func():
+					_water_tool.deserialize(_world_root, before_ws)
+				, func():
+					_water_tool.deserialize(_world_root, after_ws)
+				)
+				_emit_world_changed(); _refresh_hover_preview()
+				_sync_water_info(vol)
 
 func _commit_voxel_sculpt_stroke() -> void:
 	if _active_sculpt_dabs.is_empty() or _voxel_manager == null:
@@ -738,6 +841,11 @@ func _refresh_hover_preview() -> void:
 		TerrainTool.BIOME:
 			var col: Color = BiomeSplatMapScript.BIOME_COLORS[clampi(_selected_biome_idx, 0, BiomeSplatMapScript.BIOME_COLORS.size() - 1)]
 			_previews.update_biome_preview(_last_hover_pos, _brush_radius, col)
+		TerrainTool.WATER:
+			# Sin geometría de preview propia: el agua es un volumen invisible
+			# hasta que se coloca. Sólo se informa del volumen bajo el cursor.
+			_previews.hide_all()
+			_sync_water_info(_water_tool.find_nearest(_world_root, _last_hover_pos) if _world_root else null)
 		_:
 			_previews.hide_all()
 
@@ -954,6 +1062,9 @@ func save_map(path: String) -> bool:
 		data["terrain_engine"] = "chunks"
 	data["format_version"] = 2; data["roads"] = _road_network.serialize_roads() if _road_network else []
 	if _structure_tool: data["structures"] = _structure_tool.serialize()
+	# Agua: mismo estilo que "roads"/"structures" (Array de Dictionary).
+	# Clave propia "water"; un mapa antiguo sin ella carga sin volúmenes.
+	data["water"] = _water_tool.serialize(_world_root)
 	var splat_b64: String = _biome_splat.serialize_base64()
 	if splat_b64 != "": data["biome_splat"] = splat_b64
 	file.store_string(JSON.stringify(data, "\t")); file.close()
@@ -974,6 +1085,10 @@ func load_map(path: String) -> bool:
 		if _road_network and data.has("roads"): _road_network.deserialize_roads(data["roads"])
 		if _structure_tool and data.has("structures") and data["structures"] is Array:
 			_structure_tool.deserialize(_world_root, data["structures"])
+		# Agua: retrocompatible. Sin clave "water" (mapa antiguo) se cargan
+		# cero volúmenes y NO es un error.
+		if data.has("water") and data["water"] is Array:
+			_water_tool.deserialize(_world_root, data["water"])
 		var engine: String = str(data.get("terrain_engine", "voxel" if use_voxel_terrain else "chunks"))
 		if engine == "voxel" and use_voxel_terrain and _voxel_manager:
 			if _chunk_manager: _chunk_manager.clear_all_chunks()

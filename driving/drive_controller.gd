@@ -60,6 +60,10 @@ var crank_angle_rad: float = 0.0
 var audio_synth: Node = null
 var skid_steering_enabled: bool = false
 
+## Bloques de fuerza registrados por BlockRegistry (jets, hover, alas...).
+## Vacío por defecto: el vehículo se comporta exactamente como antes.
+var block_providers: Array = []
+
 var engine_power: float = 500.0
 var motor_inertia_rate: float = 6.0
 var has_engine: bool = false
@@ -196,6 +200,7 @@ func set_relay_traction_joints(list: Array[HingeJoint3D]) -> void: relay_tractio
 func set_relay_steer_joints(list: Array[HingeJoint3D]) -> void: relay_steer_joints = list
 func set_dynamic_hoses(list: Array[Dictionary]) -> void: dynamic_hoses = list
 func set_audio_synth(synth: Node) -> void: audio_synth = synth
+func set_block_providers(list: Array) -> void: block_providers = list
 
 func set_fuel_system(enabled: bool, clusters: Array, is_combustion: bool) -> void:
 	fuel_consumption_enabled = enabled
@@ -390,3 +395,21 @@ func _physics_process(delta: float) -> void:
 		aero_drag_newtons = aero.get("aerodynamic_drag_newtons", 0.0)
 		aero_downforce_newtons = aero.get("downforce_newtons", 0.0)
 		aero_telemetry_display = "💨 Drag: %.0f N | Down: %.0f N" % [aero_drag_newtons, aero_downforce_newtons]
+
+	# 6. Bloques de fuerza (jets, hover, alas, gyro...). Vacío si ningún
+	#    track registró providers: coste cero para los vehículos actuales.
+	if not block_providers.is_empty() and is_instance_valid(chassis):
+		var block_state := {
+			"delta": delta,
+			"speed": fwd_speed,
+			"speed_abs": absf(fwd_speed),
+			"velocity": chassis.linear_velocity,
+			"up": b_chassis.y,
+			"forward": -b_chassis.z,
+			"throttle": throttle,
+			"steer": volante,
+			"brake": brake,
+		}
+		for prov in block_providers:
+			if prov != null:
+				prov.apply(delta, block_state)

@@ -24,6 +24,7 @@ const SpawnerPistonBuilder = preload("res://driving/spawner/spawner_piston_build
 const SpawnerAttachmentsBuilder = preload("res://driving/spawner/spawner_attachments_builder.gd")
 const SpawnerSecondaryIsland = preload("res://driving/spawner/spawner_secondary_island.gd")
 const SpawnerArcadeBuilder = preload("res://driving/spawner/spawner_arcade_builder.gd")
+const BlockRegistry = preload("res://driving/blocks/block_registry.gd")
 
 @export var cell_size: float = PartData.CELL_SIZE
 @export var micro_cell_size: float = PartData.MICRO_CELL_SIZE
@@ -274,6 +275,30 @@ func _spawn_primary_vehicle(configs: Array, spawn_pos: Vector3, centroid: Vector
 	chassis.set_meta("has_motor", has_engine)
 	chassis.set_meta("has_wheels", has_wheels)
 	chassis.set_meta("gear_ratio", powertrain_res.total_ratio)
+
+	# ── Bloques de fuerza (PartTypes 380..399) ─────────────────────────────
+	# Histórico: este hook sólo existía en SpawnerArcadeBuilder, así que en
+	# Simulación (el modo por defecto) instalar un jet/hover/ala no tenía
+	# ningún efecto. La infraestructura de Wave 0 es agnóstica al backend:
+	# BlockRegistry devuelve [] cuando ningún track registró providers, y
+	# DriveController procesa `block_providers` en su `_physics_process`
+	# independientemente de si hay backend Arcade o articulaciones 6DOF.
+	# Por eso el mismo patrón se replica ahora en ambos caminos.
+	# Con un vehículo sin piezas nuevas `force_providers` es vacío y este
+	# bloque es un no-op exacto: no altera masa, joints ni telemetría.
+	var force_providers: Array = BlockRegistry.build_for(
+		typed_configs, chassis, centroid, micro_cell_size, input_bus
+	)
+	if not force_providers.is_empty():
+		BlockRegistry.setup_all(force_providers, {
+			"cell_size": cell_size,
+			"micro_cell_size": micro_cell_size,
+			"centroid": centroid,
+			"powertrain_result": powertrain_res,
+			"graph": graph,
+			"vehicle_root": vehicle_root,
+		})
+		ctrl.set_block_providers(force_providers)
 
 func _build_primary_structure(structure: Array[PartConfig], centroid: Vector3) -> Array[Dictionary]:
 	var gear_rotators: Array[Dictionary] = []

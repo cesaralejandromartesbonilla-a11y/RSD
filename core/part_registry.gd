@@ -96,6 +96,34 @@ func _register_mvp_parts() -> void:
 	_add(364, "💰 Terminal de Venta",    5)
 	_add(365, "📥 Tolva de Almacén",     5)
 
+	# ── Bloques de Fuerza (Wave 1) ──────────────────────────────────────────
+	# Motores de reacción y superficies: comparten la categoría ENGINES (3)
+	# porque el jugador los busca junto a la propulsión.
+	_add(380, "🛩️ Jet Engine",           3)
+	_add(381, "🛩️ Jet Gimbal",           3)
+	_add(382, "🚀 Cohete",               3)
+	_add(383, "🌀 Hélice",               3)
+	_add(384, "✨ Thruster Espacial",    3)
+
+	# Sustentación, aero y control: SPECIALS (4), junto a las planchas aero.
+	_add(385, "🛸 Bloque Hover",         4)
+	_add(386, "🎈 Globo Aerostático",    4)
+	_add(387, "🫧 Flotador",             4)
+	_add(388, "🪽 Alerón",               4)
+	_add(389, "🪁 Deriva / Estabilizador", 4)
+	_add(390, "🪂 Spoiler",              4)
+	_add(391, "🧭 Giroscopio Estabilizador", 4)
+	_add(392, "🎮 Control Aéreo",        4)
+	_add(393, "🎯 Asistencia de Dirección", 4)
+
+	# Sensores y lógica: SPECIALS (4) hasta que exista una categoría propia.
+	_add(394, "📊 Sensor de Velocidad",  4)
+	_add(395, "📐 Sensor de Ángulo",     4)
+	_add(396, "📏 Sensor de Altitud",    4)
+	_add(397, "🔲 Lógica AND",           4)
+	_add(398, "🔳 Lógica OR",            4)
+	_add(399, "🚫 Lógica NOT",           4)
+
 # ─── API pública ───────────────────────────────────────────────────────────
 func register_part(entry: CatalogEntry) -> void:
 	_catalog.append(entry)

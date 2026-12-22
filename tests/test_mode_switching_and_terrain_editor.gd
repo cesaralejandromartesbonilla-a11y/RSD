@@ -60,7 +60,7 @@ func _test_hud_terrain_build() -> void:
 	self.root.add_child(hud)
 	hud._ready()
 
-	assert(HudTerrainBuildScript.TOOLS.size() == 5, "Debe poseer 5 herramientas de terreno")
+	assert(HudTerrainBuildScript.TOOLS.size() == 6, "Debe poseer 6 herramientas de terreno")
 	assert(hud._active_tool_idx == 1, "Herramienta inicial por defecto es Road Tool (1)")
 
 	var tools_selected: Array[int] = []

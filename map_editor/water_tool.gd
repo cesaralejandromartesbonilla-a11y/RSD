@@ -1,0 +1,211 @@
+#==============================================================================
+# Archivo: res://map_editor/water_tool.gd
+# Descripción: Herramienta de agua del editor de terreno (Stage 2 del sistema
+#              de agua, ver docs/roadmaps/ROADMAP_SEED_WATER_SYSTEM.md).
+#
+#              Coloca WaterVolume sobre el terreno. Sólo produce rotación YAW
+#              (la superficie es un plano horizontal global en `level_y`; con
+#              pitch/roll la lámina y el volumen dejarían de coincidir).
+#
+# ── CONTROLES ─────────────────────────────────────────────────────────────
+#   Clic izquierdo  : coloca un volumen con `level_y` = altura del impacto y
+#                     huella = `pending_footprint` (default 120 m).
+#   Scroll          : escala la huella XZ (uniforme) del volumen bajo el
+#                     cursor; si no hay ninguno, ajusta el default pendiente.
+#   Alt + Scroll    : sube/baja `level_y` del volumen bajo el cursor
+#                     (paso `LEVEL_STEP` = 0.5 m).
+#   Clic derecho    : elimina el volumen más cercano al cursor (dentro de su
+#                     propia huella + `DELETE_MARGIN`). Si no borra nada, el
+#                     evento NO se consume y la cámara puede orbitar.
+#   Supr / X        : elimina el volumen más cercano (mismo criterio).
+#
+# ── CONTENEDOR ────────────────────────────────────────────────────────────
+#   Los volúmenes viven bajo un nodo `WaterVolumes` hijo de `_world_root`
+#   del editor, para que `save_map`/`load_map` los encuentren y para que
+#   limpiar el terreno los elimine con el resto del mundo.
+#
+# ── NOTA DE TIMING (grupo "water") ────────────────────────────────────────
+#   `WaterVolume` se registra en el grupo "water" desde su `_enter_tree()`.
+#   Al hacer `add_child()` sobre un contenedor que YA está en el árbol, el
+#   registro es inmediato. Pero si se reconstruyen volúmenes durante
+#   `load_map` antes de que el world_root esté en el árbol, el grupo no se
+#   resuelve hasta el primer frame procesado. Por eso `deserialize()` no
+#   consulta el grupo: opera sobre los hijos directos del contenedor.
+#==============================================================================
+class_name WaterTool
+extends RefCounted
+
+const WaterVolumeScript = preload("res://water/water_volume.gd")
+const WaterProfileScript = preload("res://water/water_profile.gd")
+
+const CONTAINER_NAME := "WaterVolumes"
+
+## Huella XZ por defecto (metros). 120 m deja el caso `valid = false` real y
+## testeable: un punto a 200 m del centro queda fuera.
+const DEFAULT_FOOTPRINT := 120.0
+## Calado por defecto (metros). Sólo acota `submerged_fraction`, no la validez.
+const DEFAULT_DEPTH := 40.0
+const MIN_FOOTPRINT := 8.0
+const MAX_FOOTPRINT := 600.0
+const MIN_DEPTH := 4.0
+const MAX_DEPTH := 200.0
+
+## Factor multiplicativo de la huella por muesca de scroll.
+const SCALE_STEP := 1.15
+## Paso vertical por muesca de Alt+scroll (metros).
+const LEVEL_STEP := 0.5
+## Margen extra al buscar "el volumen más cercano" bajo el cursor.
+const DELETE_MARGIN := 8.0
+
+## Huella XZ que usará el próximo volumen colocado.
+var pending_footprint: float = DEFAULT_FOOTPRINT
+## Calado del próximo volumen colocado.
+var pending_depth: float = DEFAULT_DEPTH
+
+# ─── Contenedor ────────────────────────────────────────────────────────────
+
+## Devuelve (creándolo si hace falta) el nodo `WaterVolumes` bajo `world_root`.
+func get_container(world_root: Node, create: bool = true) -> Node3D:
+	if world_root == null:
+		return null
+	var existing := world_root.get_node_or_null(CONTAINER_NAME) as Node3D
+	if existing != null:
+		return existing
+	if not create:
+		return null
+	var c := Node3D.new()
+	c.name = CONTAINER_NAME
+	world_root.add_child(c)
+	return c
+
+## Volúmenes vivos bajo el contenedor (sin depender del grupo, ver cabecera).
+func get_volumes(world_root: Node) -> Array:
+	var out: Array = []
+	var c := get_container(world_root, false)
+	if c == null:
+		return out
+	for child in c.get_children():
+		if child is WaterVolumeScript:
+			out.append(child)
+	return out
+
+# ─── Colocación ────────────────────────────────────────────────────────────
+
+## Coloca un volumen centrado en `hit_pos.xz` con la lámina en `hit_pos.y`.
+## Devuelve el `WaterVolume` creado (nunca null si world_root es válido).
+func place_at(world_root: Node, hit_pos: Vector3) -> WaterVolumeScript:
+	var c := get_container(world_root, true)
+	if c == null:
+		return null
+	var vol = WaterVolumeScript.new()
+	vol.name = "Water_%d" % Time.get_ticks_usec()
+	var prof = WaterProfileScript.new()
+	prof.level_y = hit_pos.y
+	vol.profile = prof
+	c.add_child(vol)
+	_apply_size(vol, Vector3(pending_footprint, pending_depth, pending_footprint))
+	vol.configure_box(hit_pos, Vector3(pending_footprint, pending_depth, pending_footprint))
+	return vol
+
+# ─── Ajustes ───────────────────────────────────────────────────────────────
+
+## Escala la huella XZ del volumen `vol` (o del default si es null).
+## `direction` == +1 agranda, -1 reduce. Uniforme en X y Z.
+func scale_volume(vol, direction: float) -> void:
+	var f: float = SCALE_STEP if direction > 0.0 else 1.0 / SCALE_STEP
+	if vol == null:
+		pending_footprint = clampf(pending_footprint * f, MIN_FOOTPRINT, MAX_FOOTPRINT)
+		return
+	var fp: Vector2 = vol.get_footprint()
+	var new_fp: float = clampf(fp.x * f, MIN_FOOTPRINT, MAX_FOOTPRINT)
+	var depth: float = maxf(vol.get_bounds().size.y, MIN_DEPTH)
+	var center: Vector3 = vol.get_center_xz()
+	_apply_size(vol, Vector3(new_fp, depth, new_fp))
+	vol.configure_box(center, Vector3(new_fp, depth, new_fp))
+	# El próximo volumen hereda el tamaño que el usuario acaba de elegir.
+	pending_footprint = new_fp
+	pending_depth = depth
+
+## Sube/baja la lámina de `vol` en `direction * LEVEL_STEP` metros.
+func adjust_level(vol, direction: float) -> void:
+	if vol == null or vol.profile == null:
+		return
+	vol.profile.level_y += direction * LEVEL_STEP
+	var depth: float = maxf(vol.get_bounds().size.y, MIN_DEPTH)
+	var center: Vector3 = vol.get_center_xz()
+	vol.configure_box(center, Vector3(vol.get_footprint().x, depth, vol.get_footprint().y))
+
+# ─── Borrado ───────────────────────────────────────────────────────────────
+
+## Volumen cuyo centro XZ está más cerca de `from_pos`, dentro de su huella
+## + `DELETE_MARGIN`. Devuelve null si no hay ninguno.
+func find_nearest(world_root: Node, from_pos: Vector3):
+	var best = null
+	var best_d: float = INF
+	for v in get_volumes(world_root):
+		var center: Vector3 = v.get_center_xz()
+		var d: float = Vector2(center.x - from_pos.x, center.z - from_pos.z).length()
+		var reach: float = maxf(v.get_footprint().x, v.get_footprint().y) * 0.5 + DELETE_MARGIN
+		if d <= reach and d < best_d:
+			best_d = d
+			best = v
+	return best
+
+## Elimina el volumen más cercano a `from_pos`. Devuelve true si borró algo.
+func remove_nearest(world_root: Node, from_pos: Vector3) -> bool:
+	var v = find_nearest(world_root, from_pos)
+	if v == null:
+		return false
+	v.get_parent().remove_child(v)
+	v.queue_free()
+	return true
+
+func clear_all(world_root: Node) -> void:
+	var c := get_container(world_root, false)
+	if c == null:
+		return
+	for ch in c.get_children():
+		ch.queue_free()
+
+# ─── Serialización ─────────────────────────────────────────────────────────
+## Esquema (mismo estilo que carreteras / estructuras: Array de Dictionary):
+##   [
+##     {
+##       "position": {"x","y","z"},   # centro XZ + level_y
+##       "size":     {"x","y","z"},   # footprint XZ + calado Y
+##       "level_y":  float,
+##       "is_dangerous": bool,
+##       "profile": { level_y, is_dangerous, waves_enabled, wave_height,
+##                    wave_length, wave_speed, drag_linear, drag_quadratic,
+##                    current_velocity:{x,y,z} }
+##     }, ...
+##   ]
+## Se delega en `WaterVolume.to_dict()`: no hay un segundo esquema.
+func serialize(world_root: Node) -> Array:
+	var out: Array = []
+	for v in get_volumes(world_root):
+		out.append(v.to_dict())
+	return out
+
+## Reconstruye los volúmenes desde `arr`. Retrocompatible: un Array vacío o
+## ausente deja la escena sin agua y sin error.
+func deserialize(world_root: Node, arr: Array) -> void:
+	clear_all(world_root)
+	if arr == null or arr.is_empty():
+		return
+	var c := get_container(world_root, true)
+	if c == null:
+		return
+	for entry in arr:
+		if not (entry is Dictionary):
+			continue
+		var vol = WaterVolumeScript.new()
+		vol.name = "Water_%d" % Time.get_ticks_usec()
+		vol.profile = WaterProfileScript.new()
+		c.add_child(vol)
+		vol.apply_dict(entry)
+
+# ─── Internos ──────────────────────────────────────────────────────────────
+
+func _apply_size(vol, size: Vector3) -> void:
+	vol.configure_box(vol.get_center_xz(), size)
