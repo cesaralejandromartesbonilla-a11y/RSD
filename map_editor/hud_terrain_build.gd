@@ -47,6 +47,7 @@ const TOOLS: Array[Dictionary] = [
 	{ "name": "💎 Vetas Minerales", "desc": "Clic en terreno para colocar yacimientos de mena", "color": Color(0.85, 0.60, 0.15) },
 	{ "name": "🎲 Generar Mapa",    "desc": "Genera mundo procedural 5x5 chunks con FastNoiseLite", "color": Color(0.70, 0.35, 0.85) },
 	{ "name": "🎨 Bioma / Suelo",   "desc": "Pinta Barro, Hierba, Tierra o Grava con fricción real", "color": Color(0.55, 0.42, 0.25) },
+	{ "name": "🌊 Agua",            "desc": "Clic: colocar volumen | Scroll: tamaño | Alt+Scroll: nivel | Clic der: borrar", "color": Color(0.15, 0.50, 0.78) },
 ]
 
 var _active_tool_idx: int = 1
