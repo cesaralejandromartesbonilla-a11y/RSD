@@ -282,6 +282,28 @@ static func _build_force_blocks() -> void:
 	p_float.footprint = Vector3i(1, 1, 2)                # flotador compacto alargado
 	_table[387] = p_float
 
+	# Wave 2 — Agua (400..401)
+	var p_pontoon := PhysicsProps.new(0.9, 95.0, 4)      # PART_PONTOON_1X1
+	p_pontoon.is_structure = true
+	p_pontoon.force_output = 650.0                       # N de empuje a plena inmersión
+	p_pontoon.effect_radius = 0.45
+	p_pontoon.footprint = Vector3i(1, 1, 1)              # pontón compacto 1x1
+	_table[400] = p_pontoon
+
+	var p_wturbine := PhysicsProps.new(2.0, 140.0, 3)    # PART_WATER_TURBINE
+	p_wturbine.is_structure = true
+	p_wturbine.force_output = 1200.0                     # N de empuje en el agua
+	p_wturbine.effect_radius = 0.55
+	p_wturbine.footprint = Vector3i(1, 1, 1)
+	_table[401] = p_wturbine
+
+	var p_outboard := PhysicsProps.new(2.6, 180.0, 3)    # PART_OUTBOARD_MOTOR
+	p_outboard.is_structure = true
+	p_outboard.force_output = 1350.0                     # N de empuje vectorizado en agua
+	p_outboard.effect_radius = 0.65
+	p_outboard.footprint = Vector3i(1, 2, 1)             # 2 bloques de alto
+	_table[402] = p_outboard
+
 	# T3 — Superficies aerodinámicas de control (388..390)
 	var p_aileron := PhysicsProps.new(1.0, 90.0, 4)      # PART_AILERON
 	p_aileron.is_structure = true

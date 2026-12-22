@@ -37,6 +37,9 @@ extends RefCounted
 
 const WaterVolumeScript = preload("res://water/water_volume.gd")
 const WaterProfileScript = preload("res://water/water_profile.gd")
+const WaterBasinBakerScript = preload("res://water/water_basin_baker.gd")
+
+enum WaterMode { AREA = 0, FILL_BASIN = 1 }
 
 const CONTAINER_NAME := "WaterVolumes"
 
@@ -61,6 +64,18 @@ const DELETE_MARGIN := 8.0
 var pending_footprint: float = DEFAULT_FOOTPRINT
 ## Calado del próximo volumen colocado.
 var pending_depth: float = DEFAULT_DEPTH
+## Modo activo: AREA (caja con paredes) o FILL_BASIN (cuenca horneada por BFS).
+var water_mode: int = WaterMode.AREA
+## Si true, el modo AREA dibuja las 4 paredes laterales translúcidas.
+var area_walls_enabled: bool = true
+
+func toggle_mode() -> int:
+	water_mode = WaterMode.FILL_BASIN if water_mode == WaterMode.AREA else WaterMode.AREA
+	return water_mode
+
+func toggle_area_walls() -> bool:
+	area_walls_enabled = not area_walls_enabled
+	return area_walls_enabled
 
 # ─── Contenedor ────────────────────────────────────────────────────────────
 
@@ -102,10 +117,38 @@ func place_at(world_root: Node, hit_pos: Vector3) -> WaterVolumeScript:
 	var prof = WaterProfileScript.new()
 	prof.level_y = hit_pos.y
 	vol.profile = prof
+	vol.mode = WaterVolumeScript.VolumeMode.AREA
+	vol.show_walls = area_walls_enabled
 	c.add_child(vol)
 	_apply_size(vol, Vector3(pending_footprint, pending_depth, pending_footprint))
 	vol.configure_box(hit_pos, Vector3(pending_footprint, pending_depth, pending_footprint))
 	return vol
+
+## Modo 2 — Rellenar hueco (horneado único): estima el labio de la cuenca,
+## ejecuta flood-fill 2D contra el terreno y crea un WaterVolume cocinado.
+## Devuelve { "ok": bool, "volume": WaterVolume, "reason": String, "volume_m3": float, "cell_count": int }.
+func place_basin_at(world_root: Node, space: PhysicsDirectSpaceState3D, hit_pos: Vector3) -> Dictionary:
+	var c := get_container(world_root, true)
+	if c == null:
+		return { "ok": false, "volume": null, "reason": "Sin contenedor de agua." }
+	var level_y: float = WaterBasinBakerScript.estimate_basin_level(space, hit_pos)
+	var baked: Dictionary = WaterBasinBakerScript.bake_from_seed(space, hit_pos, level_y)
+	if not baked.get("ok", false):
+		return { "ok": false, "volume": null, "reason": str(baked.get("reason", "No se pudo hornear la cuenca.")) }
+	var vol = WaterVolumeScript.new()
+	vol.name = "WaterBasin_%d" % Time.get_ticks_usec()
+	var prof = WaterProfileScript.new()
+	prof.level_y = float(baked["level_y"])
+	vol.profile = prof
+	c.add_child(vol)
+	vol.apply_baked_basin(baked)
+	return {
+		"ok": true,
+		"volume": vol,
+		"volume_m3": float(baked.get("volume_m3", 0.0)),
+		"cell_count": int(baked.get("cell_count", 0)),
+		"overflowed": bool(baked.get("overflowed", false)),
+	}
 
 # ─── Ajustes ───────────────────────────────────────────────────────────────
 

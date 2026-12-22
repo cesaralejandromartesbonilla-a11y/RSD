@@ -20,6 +20,7 @@ const DriveBackend = preload("res://driving/backends/drive_backend.gd")
 const SimDriveBackend = preload("res://driving/backends/sim_drive_backend.gd")
 const DriveVisualSync = preload("res://driving/drive_visual_sync.gd")
 const DriveTransmissionWear = preload("res://driving/drive_transmission_wear.gd")
+const WaterVolume = preload("res://water/water_volume.gd")
 
 # ── Configuración de Dirección ───────────────────────────────────────────────
 @export_group("Configuración de Dirección")
@@ -403,6 +404,22 @@ func _physics_process(delta: float) -> void:
 		aero_drag_newtons = aero.get("aerodynamic_drag_newtons", 0.0)
 		aero_downforce_newtons = aero.get("downforce_newtons", 0.0)
 		aero_telemetry_display = "💨 Drag: %.0f N | Down: %.0f N" % [aero_drag_newtons, aero_downforce_newtons]
+
+	# 5.5. Flotabilidad y arrastre hidrodinámico base en WaterVolume (funciona
+	#      aunque el vehículo no monte bloques PART_BUOYANCY_FLOAT 387).
+	if chassis.is_inside_tree():
+		var water_vol = WaterVolume.find_for(chassis)
+		if water_vol != null:
+			var wq = water_vol.query_at(chassis.global_position)
+			if wq.is_underwater:
+				var sub_frac: float = clampf(wq.depth / 1.0, 0.0, 1.0)
+				# Empuje de Arquímedes base suave (un coche normal flota/amortigua
+				# sin atravesar el agua como un fantasma; los flotadores 387 suman encima).
+				var buoy_f: float = chassis.mass * 9.81 * sub_frac * 1.15
+				chassis.apply_central_force(Vector3.UP * buoy_f)
+				# Resistencia hidrodinámica proporcional a velocidad e inmersión
+				var drag_f: Vector3 = -chassis.linear_velocity * (chassis.mass * 1.8 * sub_frac)
+				chassis.apply_central_force(drag_f)
 
 	# 6. Bloques de fuerza (jets, hover, alas, gyro...). Vacío si ningún
 	#    track registró providers: coste cero para los vehículos actuales.

@@ -494,6 +494,26 @@ func _unhandled_input(event: InputEvent) -> void:
 	# Se atiende ANTES que la cámara, pero SÓLO se consume el evento cuando la
 	# herramienta hace algo. Así, con el cursor fuera de todo volumen, el
 	# scroll sigue haciendo zoom y el clic derecho sigue orbitando.
+	# ── Herramienta Agua (WATER): [M] alterna Área/Rellenar hueco, [B] paredes ──
+	if current_tool == TerrainTool.WATER and not is_structure_mode and event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo:
+			if ke.keycode == KEY_M:
+				_water_tool.toggle_mode()
+				_sync_water_info(null)
+				get_viewport().set_input_as_handled()
+				return
+			elif ke.keycode == KEY_B:
+				_water_tool.toggle_area_walls()
+				var target_w = _water_tool.find_nearest(_world_root, _last_hover_pos) if _last_hover_valid else null
+				if target_w != null and target_w.mode == 0:
+					target_w.show_walls = _water_tool.area_walls_enabled
+					var fp_w: Vector2 = target_w.get_footprint()
+					var d_w: float = maxf(target_w.get_bounds().size.y, WaterToolScript.MIN_DEPTH)
+					target_w.configure_box(target_w.get_center_xz(), Vector3(fp_w.x, d_w, fp_w.y))
+				_sync_water_info(target_w)
+				get_viewport().set_input_as_handled()
+				return
 	if current_tool == TerrainTool.WATER and not is_structure_mode and event is InputEventMouseButton:
 		if _handle_water_mouse(event as InputEventMouseButton):
 			get_viewport().set_input_as_handled()
@@ -671,11 +691,16 @@ func _set_water_level(vol, level: float) -> void:
 func _sync_water_info(target) -> void:
 	if _hud == null:
 		return
+	var mode_tag: String = "Área (paredes %s)" % ("ON" if _water_tool.area_walls_enabled else "OFF") if _water_tool.water_mode == WaterToolScript.WaterMode.AREA else "Rellenar hueco (horneado)"
 	if target == null:
-		_hud.set_info_text("🌊 Clic: colocar | Scroll: tamaño %.0fm | Alt+Scroll: nivel | Clic der: borrar" % _water_tool.pending_footprint)
+		_hud.set_info_text("🌊 [%s] | [M]: modo | [B]: paredes | Clic: colocar | Scroll: %.0fm" % [mode_tag, _water_tool.pending_footprint])
+	elif target.mode == 1:
+		_hud.set_info_text("🌊 Cuenca horneada Y=%.1fm | Vol %.0f m³ | Alt+Scroll: nivel | Clic der: borrar" % [
+			target.profile.level_y, target.basin_volume_m3
+		])
 	else:
-		_hud.set_info_text("🌊 Nivel Y=%.1fm | Huella %.0fm | Scroll: escalar | Alt+Scroll: nivel | Clic der: borrar" % [
-			target.profile.level_y, target.get_footprint().x
+		_hud.set_info_text("🌊 Área Y=%.1fm | Huella %.0fm | Paredes: %s [B] | [M]: modo | Clic der: borrar" % [
+			target.profile.level_y, target.get_footprint().x, ("ON" if target.show_walls else "OFF")
 		])
 
 func _handle_left_click(hit_pos: Vector3) -> void:
@@ -728,7 +753,16 @@ func _handle_left_click(hit_pos: Vector3) -> void:
 				_emit_world_changed()
 		TerrainTool.WATER:
 			var before_ws: Array = _water_tool.serialize(_world_root)
-			var vol = _water_tool.place_at(_world_root, hit_pos)
+			var vol = null
+			if _water_tool.water_mode == WaterToolScript.WaterMode.FILL_BASIN:
+				var space := get_world_3d().direct_space_state
+				var res: Dictionary = _water_tool.place_basin_at(_world_root, space, hit_pos)
+				if res.get("ok", false):
+					vol = res.get("volume")
+				elif _hud:
+					_hud.set_info_text("⚠️ %s" % str(res.get("reason", "No se pudo rellenar el hueco.")))
+			else:
+				vol = _water_tool.place_at(_world_root, hit_pos)
 			if vol != null:
 				var after_ws: Array = _water_tool.serialize(_world_root)
 				_undo_redo.push_action("Volumen de agua", func():

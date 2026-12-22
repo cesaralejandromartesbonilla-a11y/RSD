@@ -83,11 +83,11 @@ func _test_part_data() -> void:
 func _test_registry_empty() -> void:
 	var types := BlockRegistry.registered_types()
 	for t in types:
-		if t < 380 or t > 399:
+		if t < 380 or t > 402:
 			_fail("BlockRegistry tiene un provider fuera del rango reservado: %d" % t)
 		if not BlockRegistry.has_provider(t):
 			_fail("registered_types() reporta %d pero has_provider() lo niega" % t)
-	_check("BlockRegistry sólo registra PartTypes 380..399 (%d providers)" % types.size(), true)
+	_check("BlockRegistry sólo registra PartTypes 380..402 (%d providers)" % types.size(), true)
 
 # ─── 4. Módulos de track ───────────────────────────────────────────────────
 func _test_track_modules() -> void:

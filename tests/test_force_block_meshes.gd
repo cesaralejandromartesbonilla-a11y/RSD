@@ -18,6 +18,7 @@ const FORCE_TYPES: Array[int] = [
 	388, 389, 390,
 	391, 392, 393,
 	394, 395, 396, 397, 398, 399,
+	400, 401, 402,
 ]
 
 var _failures: int = 0
@@ -62,16 +63,16 @@ func _test_all_types_have_mesh() -> void:
 # ─── 2. Fuera de rango ─────────────────────────────────────────────────────
 func _test_out_of_range_returns_null() -> void:
 	print("\n[2] Verificando que tipos fuera de rango devuelven null...")
-	for t in [0, 9, 26, 100, 377, 379, 400, 500, -1]:
+	for t in [0, 9, 26, 100, 377, 379, 403, 500, -1]:
 		var node: Node3D = ForceBlocksMeshes.create_visual(t, CELL)
 		_check(node == null, "create_visual(%d) debía devolver null" % t)
 		if node != null:
 			node.free()
 	# owns() debe coincidir con el rango declarado
 	_check(ForceBlocksMeshes.owns(380), "owns(380) debía ser true")
-	_check(ForceBlocksMeshes.owns(399), "owns(399) debía ser true")
+	_check(ForceBlocksMeshes.owns(402), "owns(402) debía ser true")
 	_check(not ForceBlocksMeshes.owns(379), "owns(379) debía ser false")
-	_check(not ForceBlocksMeshes.owns(400), "owns(400) debía ser false")
+	_check(not ForceBlocksMeshes.owns(403), "owns(403) debía ser false")
 
 # ─── 3. Geometrías distintas ───────────────────────────────────────────────
 func _test_types_are_distinct() -> void:

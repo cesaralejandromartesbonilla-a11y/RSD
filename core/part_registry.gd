@@ -124,6 +124,11 @@ func _register_mvp_parts() -> void:
 	_add(398, "🔳 Lógica OR",            4)
 	_add(399, "🚫 Lógica NOT",           4)
 
+	# Wave 2 — Agua
+	_add(400, "🟡 Pontón 1×1",           4)
+	_add(401, "🚤 Turbina de Agua",      3)
+	_add(402, "⚓ Motor Fuera de Borda", 3)
+
 # ─── API pública ───────────────────────────────────────────────────────────
 func register_part(entry: CatalogEntry) -> void:
 	_catalog.append(entry)

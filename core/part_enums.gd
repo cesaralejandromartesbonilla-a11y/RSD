@@ -259,4 +259,9 @@ enum PartType {
 	PART_LOGIC_AND       = 397,
 	PART_LOGIC_OR        = 398,
 	PART_LOGIC_NOT       = 399,
+
+	# Wave 2 — Agua (Pontón 1×1 y Turbina de Agua)
+	PART_PONTOON_1X1     = 400,  # Pontón compacto 1×1 amarillo con esquinas grises
+	PART_WATER_TURBINE   = 401,  # Turbina de agua amarilla (empuje sólo sumergida)
+	PART_OUTBOARD_MOTOR  = 402,  # Motor fuera de borda 2 bloques alto con giro vectorizado
 }

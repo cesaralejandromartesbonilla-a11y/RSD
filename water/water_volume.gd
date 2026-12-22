@@ -35,9 +35,26 @@ const WaterQueryScript = preload("res://water/water_query.gd")
 ## proveedor de flotación legado y por los mapas).
 const WATER_GROUP := &"water"
 
+enum VolumeMode { AREA = 0, BASIN = 1 }
+
 ## Parámetros físicos del agua. Si es null, el volumen es inerte y todas las
 ## consultas devuelven `valid = false`.
 @export var profile: WaterProfileScript = null
+
+## Modo de volumen: AREA (caja con paredes opcionales) o BASIN (cuenca horneada).
+@export var mode: int = VolumeMode.AREA
+
+## En modo AREA, dibuja las 4 paredes laterales translúcidas en el borde.
+@export var show_walls: bool = true
+
+## Datos horneados del modo BASIN (una sola vez al colocar; consulta O(1)).
+var basin_origin_xz: Vector2 = Vector2.ZERO
+var basin_cell_size: float = 1.5
+var basin_w: int = 0
+var basin_h: int = 0
+var basin_mask: PackedByteArray = PackedByteArray()
+var basin_depths: PackedFloat32Array = PackedFloat32Array()
+var basin_volume_m3: float = 0.0
 
 ## Si true, las consultas sólo aceptan puntos dentro del AABB del volumen.
 ## Desactivarlo convierte el volumen en una lámina horizontal infinita a
@@ -159,27 +176,109 @@ func configure_box(center_xz: Vector3, size: Vector3) -> CollisionShape3D:
 	invalidate_bounds()
 	return shape_node
 
-## Actualiza una lámina translúcida de vista previa en `y = 0` local
-## (coincide con `profile.level_y`) para que el agua sea visible tanto en el
-## editor de terreno como en conducción.
+## Actualiza la malla translúcida del agua en `y = 0` local (= `profile.level_y`).
+## En modo AREA con `show_walls = true`, incluye las 4 paredes laterales del volumen.
 func _update_preview_mesh(box_size: Vector3) -> void:
+	var mi := _ensure_water_mesh_node()
+	if mode == VolumeMode.BASIN and basin_w > 0 and basin_h > 0 and basin_mask.size() == basin_w * basin_h:
+		mi.mesh = _build_basin_mesh()
+		mi.position = Vector3.ZERO
+		return
+	if show_walls and box_size.y > 0.1:
+		mi.mesh = _build_area_box_mesh(box_size)
+		mi.position = Vector3.ZERO
+		return
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(box_size.x, box_size.z)
+	mi.mesh = plane
+	mi.position = Vector3.ZERO
+
+func _ensure_water_mesh_node() -> MeshInstance3D:
 	var mi := get_node_or_null("WaterSurfaceMesh") as MeshInstance3D
 	if mi == null:
 		mi = MeshInstance3D.new()
 		mi.name = "WaterSurfaceMesh"
 		var mat := StandardMaterial3D.new()
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(0.12, 0.48, 0.78, 0.45)
-		mat.roughness = 0.12
+		mat.albedo_color = Color(0.10, 0.46, 0.80, 0.50)
+		mat.roughness = 0.10
 		mat.metallic = 0.08
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(box_size.x, box_size.z)
-	mi.mesh = plane
-	mi.position = Vector3.ZERO
+	return mi
+
+func _build_area_box_mesh(box_size: Vector3) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hx: float = box_size.x * 0.5
+	var hz: float = box_size.z * 0.5
+	var bot: float = -box_size.y
+	# Tapa superior (y = 0)
+	_emit_quad(st, Vector3(-hx, 0, -hz), Vector3(hx, 0, -hz), Vector3(hx, 0, hz), Vector3(-hx, 0, hz), Vector3.UP)
+	# 4 paredes laterales de borde
+	_emit_quad(st, Vector3(-hx, 0, -hz), Vector3(-hx, bot, -hz), Vector3(hx, bot, -hz), Vector3(hx, 0, -hz), Vector3(0, 0, -1))
+	_emit_quad(st, Vector3(hx, 0, hz), Vector3(hx, bot, hz), Vector3(-hx, bot, hz), Vector3(-hx, 0, hz), Vector3(0, 0, 1))
+	_emit_quad(st, Vector3(-hx, 0, hz), Vector3(-hx, bot, hz), Vector3(-hx, bot, -hz), Vector3(-hx, 0, -hz), Vector3(-1, 0, 0))
+	_emit_quad(st, Vector3(hx, 0, -hz), Vector3(hx, bot, -hz), Vector3(hx, bot, hz), Vector3(hx, 0, hz), Vector3(1, 0, 0))
+	return st.commit()
+
+func _build_basin_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cs: float = basin_cell_size
+	var ox: float = basin_origin_xz.x - position.x
+	var oz: float = basin_origin_xz.y - position.z
+	for gz in basin_h:
+		for gx in basin_w:
+			var idx: int = gz * basin_w + gx
+			if basin_mask[idx] == 0:
+				continue
+			var x0: float = ox + float(gx) * cs
+			var x1: float = x0 + cs
+			var z0: float = oz + float(gz) * cs
+			var z1: float = z0 + cs
+			var depth: float = basin_depths[idx] if idx < basin_depths.size() else 1.0
+			var bot: float = -maxf(depth, 0.2)
+			_emit_quad(st, Vector3(x0, 0, z0), Vector3(x1, 0, z0), Vector3(x1, 0, z1), Vector3(x0, 0, z1), Vector3.UP)
+			# Faldones verticales solo en los bordes de la cuenca
+			if gx == 0 or basin_mask[idx - 1] == 0:
+				_emit_quad(st, Vector3(x0, 0, z1), Vector3(x0, bot, z1), Vector3(x0, bot, z0), Vector3(x0, 0, z0), Vector3(-1, 0, 0))
+			if gx == basin_w - 1 or basin_mask[idx + 1] == 0:
+				_emit_quad(st, Vector3(x1, 0, z0), Vector3(x1, bot, z0), Vector3(x1, bot, z1), Vector3(x1, 0, z1), Vector3(1, 0, 0))
+			if gz == 0 or basin_mask[idx - basin_w] == 0:
+				_emit_quad(st, Vector3(x0, 0, z0), Vector3(x0, bot, z0), Vector3(x1, bot, z0), Vector3(x1, 0, z0), Vector3(0, 0, -1))
+			if gz == basin_h - 1 or basin_mask[idx + basin_w] == 0:
+				_emit_quad(st, Vector3(x1, 0, z1), Vector3(x1, bot, z1), Vector3(x0, bot, z1), Vector3(x0, 0, z1), Vector3(0, 0, 1))
+	return st.commit()
+
+static func _emit_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3) -> void:
+	st.set_normal(n); st.add_vertex(a)
+	st.set_normal(n); st.add_vertex(b)
+	st.set_normal(n); st.add_vertex(c)
+	st.set_normal(n); st.add_vertex(a)
+	st.set_normal(n); st.add_vertex(c)
+	st.set_normal(n); st.add_vertex(d)
+
+## Aplica una cuenca horneada por WaterBasinBaker (un solo mesh + lookup O(1)).
+func apply_baked_basin(data: Dictionary) -> void:
+	mode = VolumeMode.BASIN
+	if profile == null:
+		profile = WaterProfileScript.new()
+	profile.level_y = float(data.get("level_y", profile.level_y))
+	basin_origin_xz = data.get("origin_xz", Vector2.ZERO)
+	basin_cell_size = maxf(float(data.get("cell_size", 1.5)), 0.5)
+	basin_w = int(data.get("w", 0))
+	basin_h = int(data.get("h", 0))
+	basin_mask = data.get("mask", PackedByteArray())
+	basin_depths = data.get("depths", PackedFloat32Array())
+	basin_volume_m3 = float(data.get("volume_m3", 0.0))
+	var max_d: float = maxf(float(data.get("max_depth", 2.0)), 1.0)
+	var span_x: float = float(basin_w) * basin_cell_size
+	var span_z: float = float(basin_h) * basin_cell_size
+	var center := Vector3(basin_origin_xz.x + span_x * 0.5, profile.level_y, basin_origin_xz.y + span_z * 0.5)
+	configure_box(center, Vector3(maxf(span_x, 0.5), max_d, maxf(span_z, 0.5)))
 
 ## AABB del volumen en coordenadas de mundo.
 func get_bounds() -> AABB:
@@ -202,13 +301,27 @@ func get_footprint() -> Vector2:
 
 func to_dict() -> Dictionary:
 	var b := get_bounds()
-	return {
+	var out := {
 		"position": { "x": b.get_center().x, "y": profile.level_y if profile != null else 0.0, "z": b.get_center().z },
 		"size": { "x": b.size.x, "y": b.size.y, "z": b.size.z },
 		"level_y": profile.level_y if profile != null else 0.0,
 		"is_dangerous": profile.is_dangerous if profile != null else false,
+		"mode": mode,
+		"show_walls": show_walls,
 		"profile": profile.to_dict() if profile != null else {},
 	}
+	if mode == VolumeMode.BASIN and basin_w > 0 and basin_h > 0:
+		out["basin"] = {
+			"origin_x": basin_origin_xz.x,
+			"origin_z": basin_origin_xz.y,
+			"cell_size": basin_cell_size,
+			"w": basin_w,
+			"h": basin_h,
+			"mask_b64": Marshalls.raw_to_base64(basin_mask),
+			"depths_b64": Marshalls.raw_to_base64(basin_depths.to_byte_array()),
+			"volume_m3": basin_volume_m3,
+		}
+	return out
 
 ## Aplica un diccionario de `to_dict()`. Campos ausentes se ignoran: un JSON
 ## antiguo o parcial carga sin error.
@@ -221,6 +334,18 @@ func apply_dict(d: Dictionary) -> void:
 	# lee un humano editando el JSON).
 	profile.level_y = float(d.get("level_y", profile.level_y))
 	profile.is_dangerous = bool(d.get("is_dangerous", profile.is_dangerous))
+	mode = int(d.get("mode", VolumeMode.AREA))
+	show_walls = bool(d.get("show_walls", true))
+	if mode == VolumeMode.BASIN and d.has("basin") and d["basin"] is Dictionary:
+		var bd: Dictionary = d["basin"]
+		basin_origin_xz = Vector2(float(bd.get("origin_x", 0.0)), float(bd.get("origin_z", 0.0)))
+		basin_cell_size = maxf(float(bd.get("cell_size", 1.5)), 0.5)
+		basin_w = int(bd.get("w", 0))
+		basin_h = int(bd.get("h", 0))
+		basin_mask = Marshalls.base64_to_raw(str(bd.get("mask_b64", "")))
+		var raw_d := Marshalls.base64_to_raw(str(bd.get("depths_b64", "")))
+		basin_depths = raw_d.to_float32_array() if not raw_d.is_empty() else PackedFloat32Array()
+		basin_volume_m3 = float(bd.get("volume_m3", 0.0))
 
 	var p: Dictionary = d.get("position", {})
 	var center := Vector3(float(p.get("x", 0.0)), profile.level_y, float(p.get("z", 0.0)))
@@ -255,6 +380,12 @@ func _surface_normal_at(_world_pos: Vector3) -> Vector3:
 ## participar en la validez. Invirtiendo el transform la prueba es exacta para
 ## cualquier rotación y sigue siendo O(1).
 func _contains_point(p: Vector3) -> bool:
+	if mode == VolumeMode.BASIN and basin_w > 0 and basin_h > 0 and basin_mask.size() == basin_w * basin_h:
+		var gx: int = int(floor((p.x - basin_origin_xz.x) / basin_cell_size))
+		var gz: int = int(floor((p.z - basin_origin_xz.y) / basin_cell_size))
+		if gx < 0 or gx >= basin_w or gz < 0 or gz >= basin_h:
+			return false
+		return basin_mask[gz * basin_w + gx] != 0
 	var shape_node := _find_shape()
 	if shape_node == null:
 		return false

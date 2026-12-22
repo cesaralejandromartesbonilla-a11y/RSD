@@ -37,6 +37,9 @@ var input_bus: InputSystem.InputBus = null
 ## BlockRegistry lo rellena con el chasis al construir el provider.
 var collision_exceptions: Array[RID] = []
 
+## Nodo visual opcional del bloque sobre el chasis (para animación/giro).
+var visual_node: Node3D = null
+
 # ─── Ciclo de vida ─────────────────────────────────────────────────────────
 
 ## Identificador estable para telemetría y tests.

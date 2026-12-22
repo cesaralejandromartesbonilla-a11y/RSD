@@ -83,9 +83,20 @@ static func build_for(
 		prov.local_basis = _resolve_basis(c)
 		prov.input_bus = input_bus
 		prov.collision_exceptions = _collect_exceptions(chassis)
+		prov.visual_node = _find_visual_for(chassis, c)
 		out.append(prov)
 
 	return out
+
+static func _find_visual_for(chassis: RigidBody3D, cfg: PartConfig) -> Node3D:
+	if chassis == null or cfg == null:
+		return null
+	for child in chassis.get_children():
+		if child is Node3D and child.has_meta("part_config"):
+			var mc := child.get_meta("part_config") as PartConfig
+			if mc != null and mc.position == cfg.position and mc.part_type == cfg.part_type:
+				return child as Node3D
+	return null
 
 ## RIDs que los raycasts de los providers deben ignorar: el chasis y todos
 ## sus hijos físicos (ruedas visuales no, pero sí colliders anidados).

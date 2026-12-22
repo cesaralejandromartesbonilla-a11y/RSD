@@ -19,3 +19,5 @@ static func register_blocks() -> void:
 	BlockRegistry.register(382, DIR + "rocket_engine_provider.gd")  # PART_ROCKET_ENGINE
 	BlockRegistry.register(383, DIR + "propeller_provider.gd")      # PART_PROP_BLOCK
 	BlockRegistry.register(384, DIR + "thruster_provider.gd")       # PART_THRUSTER_SPACE
+	BlockRegistry.register(401, DIR + "water_turbine_provider.gd")  # PART_WATER_TURBINE
+	BlockRegistry.register(402, DIR + "outboard_motor_provider.gd") # PART_OUTBOARD_MOTOR

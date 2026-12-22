@@ -339,7 +339,7 @@ func _build_primary_structure(structure: Array[PartConfig], centroid: Vector3) -
 			gear_rotators.append({ "node": visual.get_node("Rotator"), "config": c, "visual": visual })
 		if visual.has_node("Piston"):
 			visual.get_node("Piston").set_meta("part_config", c)
-		if PartData.is_suspension(c.part_type):
+		if PartData.is_suspension(c.part_type) or PartData.get_props(c.part_type).force_output > 0.0:
 			visual.set_meta("part_config", c)
 		SpawnerFactoryBuilder.attach_factory_controller(chassis, c, lp, visual, cell_size)
 

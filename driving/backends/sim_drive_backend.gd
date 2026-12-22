@@ -66,11 +66,11 @@ func apply_steering(
 			if active_count == 1:
 				first_deg = rad_to_deg(angulo_actual)
 			if absf(joint_steer_val) > 0.05:
-				vel = -steer_speed * joint_steer_val
+				vel = steer_speed * joint_steer_val
 			elif auto_center and absf(angulo_actual) > 0.01:
 				vel = angulo_actual * return_speed
 		elif absf(joint_steer_val) > 0.05:
-			vel = -steer_speed * joint_steer_val
+			vel = steer_speed * joint_steer_val
 
 		joint.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, vel)
 		joint.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, steer_force)

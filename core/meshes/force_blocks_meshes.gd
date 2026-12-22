@@ -15,7 +15,7 @@ class_name ForceBlocksMeshes
 extends RefCounted
 
 const PART_MIN: int = 380
-const PART_MAX: int = 399
+const PART_MAX: int = 402
 
 static var _mats_ready: bool = false
 static var _mat_engine: StandardMaterial3D = null
@@ -23,6 +23,8 @@ static var _mat_thrust: StandardMaterial3D = null
 static var _mat_sensor: StandardMaterial3D = null
 static var _mat_alloy: StandardMaterial3D = null
 static var _mat_dark: StandardMaterial3D = null
+static var _mat_yellow: StandardMaterial3D = null
+static var _mat_corner_gray: StandardMaterial3D = null
 
 # ─── API pública ───────────────────────────────────────────────────────────
 ## Retorna true si el PartType pertenece a la familia de bloques de fuerza.
@@ -60,6 +62,9 @@ static func create_visual(part_type: int, cell_size: float) -> Node3D:
 		397: return _build_logic_and(s)
 		398: return _build_logic_or(s)
 		399: return _build_logic_not(s)
+		400: return _build_pontoon_1x1(s)
+		401: return _build_water_turbine(s)
+		402: return _build_outboard_motor(s)
 	return null
 
 # ─── Materiales ────────────────────────────────────────────────────────────
@@ -88,6 +93,16 @@ static func _init_materials() -> void:
 	_mat_sensor = StandardMaterial3D.new()
 	_mat_sensor.albedo_color = Color(0.58, 0.62, 0.66) # Gris neutro de instrumentación
 	_mat_sensor.metallic = 0.30
+
+	_mat_yellow = StandardMaterial3D.new()
+	_mat_yellow.albedo_color = Color(0.96, 0.80, 0.12) # Amarillo náutico (pontón / turbina)
+	_mat_yellow.metallic = 0.18
+	_mat_yellow.roughness = 0.42
+
+	_mat_corner_gray = StandardMaterial3D.new()
+	_mat_corner_gray.albedo_color = Color(0.36, 0.39, 0.43) # Gris esquinas de refuerzo
+	_mat_corner_gray.metallic = 0.45
+	_mat_corner_gray.roughness = 0.55
 	_mat_sensor.roughness = 0.45
 	_mat_sensor.emission_enabled = true
 	_mat_sensor.emission = Color(0.18, 0.55, 0.62) * 0.35
@@ -803,3 +818,231 @@ static func _torus_vertex(st: SurfaceTool, p: Vector3, u: float, v: float,
 	var n: Vector3 = (p - center).normalized()
 	st.set_normal(n)
 	st.add_vertex(p)
+
+# ─── Wave 2 — Agua (400..401) ──────────────────────────────────────────────
+## Pontón 1×1: bloque amarillo con líneas/cantoneras grises en las esquinas.
+static func _build_pontoon_1x1(s: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Pontoon1x1"
+
+	var body := MeshInstance3D.new()
+	body.name = "Body"
+	var bm := BoxMesh.new()
+	bm.size = Vector3(s * 0.94, s * 0.94, s * 0.94)
+	body.mesh = bm
+	body.material_override = _mat_yellow
+	root.add_child(body)
+
+	var edge_t: float = s * 0.08
+	var half: float = s * 0.46
+	# 4 esquinas verticales grises
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var strip := MeshInstance3D.new()
+			var sm := BoxMesh.new()
+			sm.size = Vector3(edge_t, s * 0.98, edge_t)
+			strip.mesh = sm
+			strip.material_override = _mat_corner_gray
+			strip.position = Vector3(sx * half, 0.0, sz * half)
+			root.add_child(strip)
+	# 4 líneas horizontales superiores e inferiores (X y Z)
+	for sy in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var bx := MeshInstance3D.new()
+			var bxm := BoxMesh.new()
+			bxm.size = Vector3(s * 0.98, edge_t, edge_t)
+			bx.mesh = bxm
+			bx.material_override = _mat_corner_gray
+			bx.position = Vector3(0.0, sy * half, sz * half)
+			root.add_child(bx)
+		for sx in [-1.0, 1.0]:
+			var bz := MeshInstance3D.new()
+			var bzm := BoxMesh.new()
+			bzm.size = Vector3(edge_t, edge_t, s * 0.98)
+			bz.mesh = bzm
+			bz.material_override = _mat_corner_gray
+			bz.position = Vector3(sx * half, sy * half, 0.0)
+			root.add_child(bz)
+	return root
+
+## Turbina de agua: cuerpo amarillo cilíndrico con toma frontal oscura y hélice/tobera trasera (+Z).
+static func _build_water_turbine(s: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "WaterTurbine"
+
+	# Carcasa amarilla horizontal (eje Z)
+	var hull := MeshInstance3D.new()
+	hull.name = "Hull"
+	var hm := CylinderMesh.new()
+	hm.top_radius = s * 0.34
+	hm.bottom_radius = s * 0.38
+	hm.height = s * 0.80
+	hm.radial_segments = 16
+	hull.mesh = hm
+	hull.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	hull.material_override = _mat_yellow
+	root.add_child(hull)
+
+	# Soporte superior para anclarlo al chasis
+	var mount := MeshInstance3D.new()
+	mount.name = "Mount"
+	var mm := BoxMesh.new()
+	mm.size = Vector3(s * 0.42, s * 0.24, s * 0.56)
+	mount.mesh = mm
+	mount.position = Vector3(0.0, s * 0.36, 0.0)
+	mount.material_override = _mat_corner_gray
+	root.add_child(mount)
+
+	# Anillo oscuro de tobera trasera (+Z)
+	var shroud := MeshInstance3D.new()
+	shroud.name = "Nozzle"
+	var sm := CylinderMesh.new()
+	sm.top_radius = s * 0.30
+	sm.bottom_radius = s * 0.30
+	sm.height = s * 0.16
+	sm.radial_segments = 16
+	shroud.mesh = sm
+	shroud.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	shroud.position = Vector3(0.0, 0.0, s * 0.40)
+	shroud.material_override = _mat_dark
+	root.add_child(shroud)
+
+	# Aspas/núcleo de la turbina en +Z
+	var hub := MeshInstance3D.new()
+	hub.name = "ImpellerHub"
+	var hubm := CylinderMesh.new()
+	hubm.top_radius = s * 0.09
+	hubm.bottom_radius = s * 0.12
+	hubm.height = s * 0.22
+	hub.mesh = hubm
+	hub.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	hub.position = Vector3(0.0, 0.0, s * 0.42)
+	hub.material_override = _mat_alloy
+	root.add_child(hub)
+
+	for i in 3:
+		var blade := MeshInstance3D.new()
+		var blm := BoxMesh.new()
+		blm.size = Vector3(s * 0.48, s * 0.05, s * 0.08)
+		blade.mesh = blm
+		blade.position = Vector3(0.0, 0.0, s * 0.42)
+		blade.rotation_degrees = Vector3(20.0, 0.0, float(i) * 60.0)
+		blade.material_override = _mat_corner_gray
+		root.add_child(blade)
+
+	return root
+
+## Motor fuera de borda (2 bloques de alto: bloque principal y=0 es la
+## carcasa/anclaje; la columna y hélice bajan al bloque vecino inferior y=-s).
+static func _build_outboard_motor(s: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "OutboardMotor"
+
+	# Cabezal superior amarillo (bloque principal, centrado en y = 0)
+	var cowl := MeshInstance3D.new()
+	cowl.name = "Cowling"
+	var cm := BoxMesh.new()
+	cm.size = Vector3(s * 0.72, s * 0.78, s * 0.86)
+	cowl.mesh = cm
+	cowl.position = Vector3(0.0, s * 0.02, s * 0.04)
+	cowl.material_override = _mat_yellow
+	root.add_child(cowl)
+
+	# Tapa oscura superior (toma de aire)
+	var cap := MeshInstance3D.new()
+	cap.name = "AirIntakeCap"
+	var capm := BoxMesh.new()
+	capm.size = Vector3(s * 0.56, s * 0.14, s * 0.62)
+	cap.mesh = capm
+	cap.position = Vector3(0.0, s * 0.44, s * 0.02)
+	cap.material_override = _mat_dark
+	root.add_child(cap)
+
+	# Franja gris lateral de detalle en la carcasa
+	var stripe := MeshInstance3D.new()
+	stripe.name = "CowlingStripe"
+	var stm := BoxMesh.new()
+	stm.size = Vector3(s * 0.76, s * 0.14, s * 0.88)
+	stripe.mesh = stm
+	stripe.position = Vector3(0.0, -s * 0.10, s * 0.04)
+	stripe.material_override = _mat_corner_gray
+	root.add_child(stripe)
+
+	# Soporte de anclaje al casco (-Z, en el bloque principal y=0)
+	var clamp_b := MeshInstance3D.new()
+	clamp_b.name = "TransomClamp"
+	var cbm := BoxMesh.new()
+	cbm.size = Vector3(s * 0.44, s * 0.42, s * 0.28)
+	clamp_b.mesh = cbm
+	clamp_b.position = Vector3(0.0, -s * 0.24, -s * 0.34)
+	clamp_b.material_override = _mat_corner_gray
+	root.add_child(clamp_b)
+
+	# Columna / pata vertical (baja hacia el bloque vecino inferior y=-s)
+	var leg := MeshInstance3D.new()
+	leg.name = "ShaftLeg"
+	var lm := BoxMesh.new()
+	lm.size = Vector3(s * 0.30, s * 0.92, s * 0.44)
+	leg.mesh = lm
+	leg.position = Vector3(0.0, -s * 0.78, s * 0.02)
+	leg.material_override = _mat_engine
+	root.add_child(leg)
+
+	# Placa anticavitación horizontal (bloque vecino inferior)
+	var plate := MeshInstance3D.new()
+	plate.name = "AntiCavPlate"
+	var pm := BoxMesh.new()
+	pm.size = Vector3(s * 0.52, s * 0.06, s * 0.62)
+	plate.mesh = pm
+	plate.position = Vector3(0.0, -s * 1.06, s * 0.12)
+	plate.material_override = _mat_corner_gray
+	root.add_child(plate)
+
+	# Caja de engranajes inferior (torpedo, bloque vecino inferior)
+	var lower := MeshInstance3D.new()
+	lower.name = "LowerUnit"
+	var lowm := CylinderMesh.new()
+	lowm.top_radius = s * 0.16
+	lowm.bottom_radius = s * 0.19
+	lowm.height = s * 0.64
+	lowm.radial_segments = 14
+	lower.mesh = lowm
+	lower.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	lower.position = Vector3(0.0, -s * 1.24, s * 0.08)
+	lower.material_override = _mat_dark
+	root.add_child(lower)
+
+	# Quilla / timón inferior (skeg)
+	var skeg := MeshInstance3D.new()
+	skeg.name = "Skeg"
+	var skm := BoxMesh.new()
+	skm.size = Vector3(s * 0.07, s * 0.22, s * 0.34)
+	skeg.mesh = skm
+	skeg.position = Vector3(0.0, -s * 1.38, s * 0.06)
+	skeg.material_override = _mat_corner_gray
+	root.add_child(skeg)
+
+	# Hélice trasera de 3 aspas (+Z, en el bloque vecino inferior)
+	var hub := MeshInstance3D.new()
+	hub.name = "PropHub"
+	var hubm := CylinderMesh.new()
+	hubm.top_radius = s * 0.07
+	hubm.bottom_radius = s * 0.10
+	hubm.height = s * 0.16
+	hub.mesh = hubm
+	hub.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	hub.position = Vector3(0.0, -s * 1.24, s * 0.42)
+	hub.material_override = _mat_alloy
+	root.add_child(hub)
+
+	for i in 3:
+		var blade := MeshInstance3D.new()
+		var blm := BoxMesh.new()
+		blm.size = Vector3(s * 0.44, s * 0.045, s * 0.07)
+		blade.mesh = blm
+		blade.position = Vector3(0.0, -s * 1.24, s * 0.44)
+		blade.rotation_degrees = Vector3(22.0, 0.0, float(i) * 60.0)
+		blade.material_override = _mat_yellow
+		root.add_child(blade)
+
+	return root

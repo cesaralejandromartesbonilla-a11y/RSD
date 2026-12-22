@@ -17,3 +17,4 @@ static func register_blocks() -> void:
 	BlockRegistry.register(385, DIR + "hover_provider.gd")     # PART_HOVER_BLOCK
 	BlockRegistry.register(386, DIR + "balloon_provider.gd")   # PART_AIR_BALLOON
 	BlockRegistry.register(387, DIR + "buoyancy_provider.gd")  # PART_BUOYANCY_FLOAT
+	BlockRegistry.register(400, DIR + "buoyancy_provider.gd")  # PART_PONTOON_1X1
