@@ -92,13 +92,22 @@ func _ready() -> void:
 	monitoring = false
 	monitorable = false
 
+func _needs_animated_surface() -> bool:
+	if profile == null:
+		return false
+	if profile.waves_enabled:
+		return true
+	var cv := Vector2(profile.current_velocity.x, profile.current_velocity.z)
+	return cv.length_squared() > 0.001
+
 func _process(delta: float) -> void:
 	if profile == null:
 		return
-	if profile.waves_enabled:
+	var anim: bool = _needs_animated_surface()
+	if anim:
 		wave_time += delta
 		# Reconstruir una vez al activarse (la malla plana no tiene suficientes
-		# vértices para el shader). Después sólo se actualiza el reloj.
+		# vértices para el shader). Después sólo se actualiza el reloj y flujo.
 		if not _waves_visual_active:
 			_waves_visual_active = true
 			_update_preview_mesh(_last_box_size)
@@ -338,7 +347,7 @@ func _build_basin_walls_mesh() -> ArrayMesh:
 
 func _apply_surface_material() -> void:
 	var mi := _ensure_water_mesh_node()
-	if profile != null and profile.waves_enabled:
+	if _needs_animated_surface():
 		var mat := _ensure_wave_material()
 		if mat != null:
 			mi.material_override = mat
@@ -365,10 +374,12 @@ func _ensure_wave_material() -> ShaderMaterial:
 func _push_wave_params() -> void:
 	if _wave_material == null or profile == null:
 		return
-	_wave_material.set_shader_parameter("wave_height", maxf(profile.wave_height, 0.0))
+	var eff_height: float = maxf(profile.wave_height, 0.0) if profile.waves_enabled else 0.0
+	_wave_material.set_shader_parameter("wave_height", eff_height)
 	_wave_material.set_shader_parameter("wave_length", maxf(profile.wave_length, 0.01))
 	_wave_material.set_shader_parameter("wave_speed", profile.wave_speed)
 	_wave_material.set_shader_parameter("wave_direction", profile.wave_direction)
+	_wave_material.set_shader_parameter("current_flow", Vector2(profile.current_velocity.x, profile.current_velocity.z))
 	_wave_material.set_shader_parameter("wave_time", wave_time)
 
 static func _emit_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3) -> void:

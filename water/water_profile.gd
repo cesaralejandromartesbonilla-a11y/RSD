@@ -25,7 +25,7 @@ extends Resource
 ## Interruptor maestro del oleaje. Por defecto apagado: superficie plana.
 @export var waves_enabled: bool = false
 ## Amplitud de la ola, en metros.
-@export var wave_height: float = 0.35
+@export var wave_height: float = 0.55
 ## Longitud de onda, en metros.
 @export var wave_length: float = 12.0
 ## Desplazamiento de fase por segundo, en m/s.

@@ -448,6 +448,12 @@ func _physics_process(delta: float) -> void:
 				# sin atravesar el agua como un fantasma; los flotadores 387 suman encima).
 				var buoy_f: float = chassis.mass * 9.81 * sub_frac * 1.15
 				chassis.apply_central_force(Vector3.UP * buoy_f)
+				# Inclinación física siguiendo la normal de la ola (F3 perceptible)
+				if water_vol.profile != null and water_vol.profile.waves_enabled:
+					var tilt_axis: Vector3 = b_chassis.y.normalized().cross(wq.surface_normal)
+					if tilt_axis.length_squared() > 0.0001:
+						var wave_torque: Vector3 = tilt_axis * (chassis.mass * 6.5 * sub_frac)
+						chassis.apply_torque(wave_torque)
 				var drag_accel: Vector3 = WaterForces.compute_acceleration(
 					chassis.linear_velocity, b_chassis, wq.current, sub_frac, water_vol.profile
 				)
