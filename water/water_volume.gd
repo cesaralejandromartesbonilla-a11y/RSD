@@ -13,10 +13,12 @@
 ## El `Area3D` sigue existiendo como tipo base para que F4 pueda colgar
 ## `area_entered` (splash) sin cambiar la jerarquía.
 ##
-## ── Estado de F1 ──────────────────────────────────────────────────────────
-## Sin olas: `profile.waves_enabled` es false y `_wave_offset()` devuelve 0.0,
-## así que la superficie es un plano en `profile.level_y`. El gancho queda
-## escrito para F3.
+## ── Estado de F1/F3 ───────────────────────────────────────────────────────
+## Con `profile.waves_enabled = false` (por defecto) `_wave_offset()` devuelve
+## 0.0 y la superficie es un plano en `profile.level_y` (F1 intacto). Con
+## oleaje activo (F3) la superficie se evalúa con `water_waves.gd` y la malla
+## superior se desplaza con el mismo shader/reloj, mientras las paredes quedan
+## verticales.
 ##
 ## La lámina se define como la CAJA del colisionador: su cara superior debe
 ## coincidir con `profile.level_y`. `WaterTool` la construye así.
@@ -30,6 +32,9 @@ extends Area3D
 ## explícito y determinista.
 const WaterProfileScript = preload("res://water/water_profile.gd")
 const WaterQueryScript = preload("res://water/water_query.gd")
+const WaterWaves = preload("res://water/water_waves.gd")
+
+const WAVE_SHADER_PATH := "res://water/water_wave_surface.gdshader"
 
 ## Grupo de convención para localizar volúmenes activos (ya usado por el
 ## proveedor de flotación legado y por los mapas).
@@ -66,6 +71,15 @@ var _bounds_cache: AABB = AABB()
 var _bounds_valid: bool = false
 var _bounds_signature: String = ""
 
+## Reloj del oleaje (F3). Alimenta a la vez `query_at()` y el uniform del
+## shader, para que física y visual no se desincronicen.
+var wave_time: float = 0.0
+
+var _flat_material: StandardMaterial3D = null
+var _wave_material: ShaderMaterial = null
+var _waves_visual_active: bool = false
+var _last_box_size: Vector3 = Vector3.ZERO
+
 func _enter_tree() -> void:
 	if not is_in_group(WATER_GROUP):
 		add_to_group(WATER_GROUP)
@@ -77,6 +91,31 @@ func _ready() -> void:
 	# consultas. Un Area3D sin monitorizar evita coste de señales inútil.
 	monitoring = false
 	monitorable = false
+
+func _needs_animated_surface() -> bool:
+	if profile == null:
+		return false
+	if profile.waves_enabled:
+		return true
+	var cv := Vector2(profile.current_velocity.x, profile.current_velocity.z)
+	return cv.length_squared() > 0.001
+
+func _process(delta: float) -> void:
+	if profile == null:
+		return
+	var anim: bool = _needs_animated_surface()
+	if anim:
+		wave_time += delta
+		# Reconstruir una vez al activarse (la malla plana no tiene suficientes
+		# vértices para el shader). Después sólo se actualiza el reloj y flujo.
+		if not _waves_visual_active:
+			_waves_visual_active = true
+			_update_preview_mesh(_last_box_size)
+		else:
+			_push_wave_params()
+	elif _waves_visual_active:
+		_waves_visual_active = false
+		_update_preview_mesh(_last_box_size)
 
 # ─── API pública (contrato §3.2) ───────────────────────────────────────────
 
@@ -126,7 +165,7 @@ func submerged_fraction(aabb_world: AABB) -> float:
 	var span: float = aabb_world.size.y
 	if span <= 0.0:
 		return 0.0
-	var water_top: float = profile.level_y
+	var water_top: float = surface_height_at(aabb_world.get_center())
 	var water_bottom: float = aabb_world.position.y
 	var bounds: AABB = _bounds_valid_or_computed()
 	if confine_to_bounds and bounds.has_surface():
@@ -177,54 +216,107 @@ func configure_box(center_xz: Vector3, size: Vector3) -> CollisionShape3D:
 	return shape_node
 
 ## Actualiza la malla translúcida del agua en `y = 0` local (= `profile.level_y`).
-## En modo AREA con `show_walls = true`, incluye las 4 paredes laterales del volumen.
+## La superficie y las paredes son nodos separados: el oleaje (F3) sólo
+## desplaza la superficie, mientras las paredes quedan verticales.
 func _update_preview_mesh(box_size: Vector3) -> void:
+	_last_box_size = box_size
 	var mi := _ensure_water_mesh_node()
-	if mode == VolumeMode.BASIN and basin_w > 0 and basin_h > 0 and basin_mask.size() == basin_w * basin_h:
-		mi.mesh = _build_basin_mesh()
-		mi.position = Vector3.ZERO
-		return
-	if show_walls and box_size.y > 0.1:
-		mi.mesh = _build_area_box_mesh(box_size)
-		mi.position = Vector3.ZERO
-		return
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(box_size.x, box_size.z)
-	mi.mesh = plane
 	mi.position = Vector3.ZERO
+	if _has_basin():
+		mi.mesh = _build_basin_surface_mesh()
+	else:
+		mi.mesh = _build_area_surface_mesh(box_size)
+
+	var walls := _ensure_walls_mesh_node()
+	walls.position = Vector3.ZERO
+	if _has_basin():
+		walls.mesh = _build_basin_walls_mesh()
+	elif show_walls and box_size.y > 0.1:
+		walls.mesh = _build_area_walls_mesh(box_size)
+	else:
+		walls.mesh = null
+	walls.visible = walls.mesh != null
+	_apply_surface_material()
+
+func _has_basin() -> bool:
+	return mode == VolumeMode.BASIN and basin_w > 0 and basin_h > 0 \
+		and basin_mask.size() == basin_w * basin_h
+
+func _ensure_flat_material() -> StandardMaterial3D:
+	if _flat_material == null:
+		_flat_material = StandardMaterial3D.new()
+		_flat_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_flat_material.albedo_color = Color(0.10, 0.46, 0.80, 0.50)
+		_flat_material.roughness = 0.10
+		_flat_material.metallic = 0.08
+		_flat_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _flat_material
 
 func _ensure_water_mesh_node() -> MeshInstance3D:
 	var mi := get_node_or_null("WaterSurfaceMesh") as MeshInstance3D
 	if mi == null:
 		mi = MeshInstance3D.new()
 		mi.name = "WaterSurfaceMesh"
-		var mat := StandardMaterial3D.new()
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(0.10, 0.46, 0.80, 0.50)
-		mat.roughness = 0.10
-		mat.metallic = 0.08
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mi.material_override = mat
+		mi.material_override = _ensure_flat_material()
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 	return mi
 
-func _build_area_box_mesh(box_size: Vector3) -> ArrayMesh:
+func _ensure_walls_mesh_node() -> MeshInstance3D:
+	var mi := get_node_or_null("WaterWallsMesh") as MeshInstance3D
+	if mi == null:
+		mi = MeshInstance3D.new()
+		mi.name = "WaterWallsMesh"
+		mi.material_override = _ensure_flat_material()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+	return mi
+
+## Superficie AREA: plano con subdivisiones suficientes para que el shader de
+## oleaje tenga vértices que desplazar. Sin olas se deja el plano mínimo.
+func _build_area_surface_mesh(box_size: Vector3) -> PlaneMesh:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(maxf(box_size.x, 0.1), maxf(box_size.z, 0.1))
+	if profile != null and profile.waves_enabled:
+		var target: float = maxf(profile.wave_length / 6.0, 1.0)
+		plane.subdivide_width = clampi(int(round(plane.size.x / target)), 2, 64)
+		plane.subdivide_depth = clampi(int(round(plane.size.y / target)), 2, 64)
+	return plane
+
+func _build_area_walls_mesh(box_size: Vector3) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var hx: float = box_size.x * 0.5
 	var hz: float = box_size.z * 0.5
 	var bot: float = -box_size.y
-	# Tapa superior (y = 0)
-	_emit_quad(st, Vector3(-hx, 0, -hz), Vector3(hx, 0, -hz), Vector3(hx, 0, hz), Vector3(-hx, 0, hz), Vector3.UP)
-	# 4 paredes laterales de borde
 	_emit_quad(st, Vector3(-hx, 0, -hz), Vector3(-hx, bot, -hz), Vector3(hx, bot, -hz), Vector3(hx, 0, -hz), Vector3(0, 0, -1))
 	_emit_quad(st, Vector3(hx, 0, hz), Vector3(hx, bot, hz), Vector3(-hx, bot, hz), Vector3(-hx, 0, hz), Vector3(0, 0, 1))
 	_emit_quad(st, Vector3(-hx, 0, hz), Vector3(-hx, bot, hz), Vector3(-hx, bot, -hz), Vector3(-hx, 0, -hz), Vector3(-1, 0, 0))
 	_emit_quad(st, Vector3(hx, 0, -hz), Vector3(hx, bot, -hz), Vector3(hx, bot, hz), Vector3(hx, 0, hz), Vector3(1, 0, 0))
 	return st.commit()
 
-func _build_basin_mesh() -> ArrayMesh:
+## Superficie BASIN: una quad por celda con agua (misma resolución que la
+## rejilla horneada, suficiente para el oleaje sin subdividir más).
+func _build_basin_surface_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cs: float = basin_cell_size
+	var ox: float = basin_origin_xz.x - position.x
+	var oz: float = basin_origin_xz.y - position.z
+	for gz in basin_h:
+		for gx in basin_w:
+			var idx: int = gz * basin_w + gx
+			if basin_mask[idx] == 0:
+				continue
+			var x0: float = ox + float(gx) * cs
+			var x1: float = x0 + cs
+			var z0: float = oz + float(gz) * cs
+			var z1: float = z0 + cs
+			_emit_quad(st, Vector3(x0, 0, z0), Vector3(x1, 0, z0), Vector3(x1, 0, z1), Vector3(x0, 0, z1), Vector3.UP)
+	return st.commit()
+
+## Faldones verticales sólo en los bordes de la cuenca.
+func _build_basin_walls_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var cs: float = basin_cell_size
@@ -241,8 +333,6 @@ func _build_basin_mesh() -> ArrayMesh:
 			var z1: float = z0 + cs
 			var depth: float = basin_depths[idx] if idx < basin_depths.size() else 1.0
 			var bot: float = -maxf(depth, 0.2)
-			_emit_quad(st, Vector3(x0, 0, z0), Vector3(x1, 0, z0), Vector3(x1, 0, z1), Vector3(x0, 0, z1), Vector3.UP)
-			# Faldones verticales solo en los bordes de la cuenca
 			if gx == 0 or basin_mask[idx - 1] == 0:
 				_emit_quad(st, Vector3(x0, 0, z1), Vector3(x0, bot, z1), Vector3(x0, bot, z0), Vector3(x0, 0, z0), Vector3(-1, 0, 0))
 			if gx == basin_w - 1 or basin_mask[idx + 1] == 0:
@@ -252,6 +342,45 @@ func _build_basin_mesh() -> ArrayMesh:
 			if gz == basin_h - 1 or basin_mask[idx + basin_w] == 0:
 				_emit_quad(st, Vector3(x1, 0, z1), Vector3(x1, bot, z1), Vector3(x0, bot, z1), Vector3(x0, 0, z1), Vector3(0, 0, 1))
 	return st.commit()
+
+# ─── Material y sincronía del oleaje (F3) ──────────────────────────────────
+
+func _apply_surface_material() -> void:
+	var mi := _ensure_water_mesh_node()
+	if _needs_animated_surface():
+		var mat := _ensure_wave_material()
+		if mat != null:
+			mi.material_override = mat
+			_waves_visual_active = true
+			_push_wave_params()
+			return
+	mi.material_override = _ensure_flat_material()
+	_waves_visual_active = false
+
+func _ensure_wave_material() -> ShaderMaterial:
+	if _wave_material != null:
+		return _wave_material
+	var shader: Shader = load(WAVE_SHADER_PATH) as Shader
+	if shader == null:
+		push_warning("WaterVolume: no se pudo cargar %s; se usa superficie plana." % WAVE_SHADER_PATH)
+		return null
+	_wave_material = ShaderMaterial.new()
+	_wave_material.shader = shader
+	return _wave_material
+
+## Vuelca TODOS los parámetros al shader cada frame: así editar la amplitud o
+## la dirección en el inspector se refleja al instante y el reloj visual sigue
+## exactamente al de `query_at()`.
+func _push_wave_params() -> void:
+	if _wave_material == null or profile == null:
+		return
+	var eff_height: float = maxf(profile.wave_height, 0.0) if profile.waves_enabled else 0.0
+	_wave_material.set_shader_parameter("wave_height", eff_height)
+	_wave_material.set_shader_parameter("wave_length", maxf(profile.wave_length, 0.01))
+	_wave_material.set_shader_parameter("wave_speed", profile.wave_speed)
+	_wave_material.set_shader_parameter("wave_direction", profile.wave_direction)
+	_wave_material.set_shader_parameter("current_flow", Vector2(profile.current_velocity.x, profile.current_velocity.z))
+	_wave_material.set_shader_parameter("wave_time", wave_time)
 
 static func _emit_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3) -> void:
 	st.set_normal(n); st.add_vertex(a)
@@ -356,15 +485,16 @@ func apply_dict(d: Dictionary) -> void:
 # ─── Internos ──────────────────────────────────────────────────────────────
 
 ## Hook de oleaje (F3). Devuelve 0.0 mientras `waves_enabled` sea false.
-func _wave_offset(_world_pos: Vector3) -> float:
+func _wave_offset(world_pos: Vector3) -> float:
 	if profile == null or not profile.waves_enabled:
 		return 0.0
-	# F3: seno direccional + FastNoiseLite de baja amplitud.
-	return 0.0
+	return WaterWaves.offset_at(world_pos, profile, wave_time)
 
-## Hook de normal de superficie (F3). Plana en F1.
-func _surface_normal_at(_world_pos: Vector3) -> Vector3:
-	return Vector3.UP
+## Normal de superficie (F3). `Vector3.UP` cuando el oleaje está apagado.
+func _surface_normal_at(world_pos: Vector3) -> Vector3:
+	if profile == null or not profile.waves_enabled:
+		return Vector3.UP
+	return WaterWaves.normal_at(world_pos, profile, wave_time)
 
 ## ¿Cae `p` dentro de la HUELLA del volumen?
 ##

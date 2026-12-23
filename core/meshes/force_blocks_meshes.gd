@@ -907,7 +907,13 @@ static func _build_water_turbine(s: float) -> Node3D:
 	shroud.material_override = _mat_dark
 	root.add_child(shroud)
 
-	# Aspas/núcleo de la turbina en +Z
+	# Aspas/núcleo de la turbina en +Z. Se agrupan bajo "Rotor" para que el
+	# provider pueda girarlas sobre su eje Z sin mover la carcasa (Agua F4).
+	var rotor := Node3D.new()
+	rotor.name = "Rotor"
+	rotor.position = Vector3(0.0, 0.0, s * 0.42)
+	root.add_child(rotor)
+
 	var hub := MeshInstance3D.new()
 	hub.name = "ImpellerHub"
 	var hubm := CylinderMesh.new()
@@ -916,19 +922,17 @@ static func _build_water_turbine(s: float) -> Node3D:
 	hubm.height = s * 0.22
 	hub.mesh = hubm
 	hub.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	hub.position = Vector3(0.0, 0.0, s * 0.42)
 	hub.material_override = _mat_alloy
-	root.add_child(hub)
+	rotor.add_child(hub)
 
 	for i in 3:
 		var blade := MeshInstance3D.new()
 		var blm := BoxMesh.new()
 		blm.size = Vector3(s * 0.48, s * 0.05, s * 0.08)
 		blade.mesh = blm
-		blade.position = Vector3(0.0, 0.0, s * 0.42)
 		blade.rotation_degrees = Vector3(20.0, 0.0, float(i) * 60.0)
 		blade.material_override = _mat_corner_gray
-		root.add_child(blade)
+		rotor.add_child(blade)
 
 	return root
 
@@ -1022,7 +1026,13 @@ static func _build_outboard_motor(s: float) -> Node3D:
 	skeg.material_override = _mat_corner_gray
 	root.add_child(skeg)
 
-	# Hélice trasera de 3 aspas (+Z, en el bloque vecino inferior)
+	# Hélice trasera de 3 aspas (+Z, en el bloque vecino inferior). Agrupada
+	# bajo "Rotor" para girarla sobre su eje Z (Agua F4).
+	var rotor := Node3D.new()
+	rotor.name = "Rotor"
+	rotor.position = Vector3(0.0, -s * 1.24, s * 0.42)
+	root.add_child(rotor)
+
 	var hub := MeshInstance3D.new()
 	hub.name = "PropHub"
 	var hubm := CylinderMesh.new()
@@ -1031,18 +1041,17 @@ static func _build_outboard_motor(s: float) -> Node3D:
 	hubm.height = s * 0.16
 	hub.mesh = hubm
 	hub.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	hub.position = Vector3(0.0, -s * 1.24, s * 0.42)
 	hub.material_override = _mat_alloy
-	root.add_child(hub)
+	rotor.add_child(hub)
 
 	for i in 3:
 		var blade := MeshInstance3D.new()
 		var blm := BoxMesh.new()
 		blm.size = Vector3(s * 0.44, s * 0.045, s * 0.07)
 		blade.mesh = blm
-		blade.position = Vector3(0.0, -s * 1.24, s * 0.44)
+		blade.position = Vector3(0.0, 0.0, s * 0.02)
 		blade.rotation_degrees = Vector3(22.0, 0.0, float(i) * 60.0)
 		blade.material_override = _mat_yellow
-		root.add_child(blade)
+		rotor.add_child(blade)
 
 	return root

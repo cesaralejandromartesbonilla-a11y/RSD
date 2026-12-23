@@ -17,6 +17,28 @@ const SpawnerWheelRigBuilder = preload("res://driving/spawner/spawner_wheel_rig_
 const SpawnerAttachmentsBuilder = preload("res://driving/spawner/spawner_attachments_builder.gd")
 const BlockRegistry = preload("res://driving/blocks/block_registry.gd")
 
+## Bonus SUAVE de engranajes conectados en Arcade (A4).
+##
+## El ratio del tren motriz modula la velocidad punta (exponente 0.35) y el par
+## (exponente -0.25) con límites estrechos. Objetivo: notar el overdrive sin
+## convertir el vehículo en otro, y sin volver a dejarlo sin tracción (el par
+## nunca baja del pool global de motores).
+static func apply_power_bonus(powertrain_res, pool_torque: float) -> Dictionary:
+	var ratio: float = clampf(powertrain_res.total_ratio, 0.5, 2.5)
+	var speed_factor: float = clampf(pow(ratio, 0.35), 0.85, 1.25)
+	var torque_factor: float = clampf(pow(1.0 / ratio, 0.25), 0.85, 1.15)
+	var base_speed: float = powertrain_res.max_wheel_speed
+	if base_speed <= 0.0:
+		base_speed = 35.0
+	var torque: float = maxf(powertrain_res.total_torque * torque_factor, maxf(pool_torque, 20.0))
+	return {
+		"torque": torque,
+		"max_speed": base_speed * speed_factor,
+		"ratio": ratio,
+		"speed_factor": speed_factor,
+		"torque_factor": torque_factor,
+	}
+
 static func build_arcade_vehicle(
 	chassis: RigidBody3D,
 	vehicle_root: Node3D,
@@ -88,12 +110,18 @@ static func build_arcade_vehicle(
 	if powertrain_res.has_engine:
 		# En Arcade los engranajes/overdrive no dejan el vehículo sin empuje útil:
 		# conservar al menos el par global de todos los motores instalados.
-		if powertrain_res.powered_wheel_indices.is_empty() or powertrain_res.total_torque < arcade_pool_torque:
+		if powertrain_res.powered_wheel_indices.is_empty():
+			powertrain_res.total_ratio = 1.0
 			powertrain_res.total_torque = maxf(arcade_pool_torque, 20.0)
-			if powertrain_res.powered_wheel_indices.is_empty():
-				powertrain_res.max_wheel_speed = 35.0
-				powertrain_res.total_ratio = 1.0
-			powertrain_res.powertrain_summary = "⚡ Arcade AWD (%.0f Nm global)" % powertrain_res.total_torque
+			powertrain_res.max_wheel_speed = 35.0
+		# A4: bonus SUAVE de engranajes conectados (aceleración vs punta) sin
+		# volver a desconectar ruedas.
+		var bonus: Dictionary = apply_power_bonus(powertrain_res, arcade_pool_torque)
+		powertrain_res.total_torque = float(bonus["torque"])
+		powertrain_res.max_wheel_speed = float(bonus["max_speed"])
+		powertrain_res.powertrain_summary = "⚡ Arcade AWD (%.0f Nm · ×%.2f vel)" % [
+			powertrain_res.total_torque, float(bonus["speed_factor"])
+		]
 
 	var wheel_specs: Array[Dictionary] = []
 	for i in wheels.size():

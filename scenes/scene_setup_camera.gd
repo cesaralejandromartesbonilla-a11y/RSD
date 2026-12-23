@@ -75,5 +75,6 @@ static func push_drive_telemetry(hud: Node, vehicle_spawner: Node3D) -> void:
 		ctrl.get("power_band_desc"),
 		ctrl.get("steer_angle_display"),
 		ctrl.get("aero_telemetry_display"),
-		ctrl.get("surface_telemetry_display")
+		ctrl.get("surface_telemetry_display"),
+		ctrl.get("water_telemetry_display")
 	)

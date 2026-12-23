@@ -21,6 +21,19 @@ enum GameState { BUILD, CATALOG, DRIVE, BLUEPRINT, BUILD_TERRAIN, MAIN_MENU }
 var _state: GameState = GameState.MAIN_MENU
 var _pending_drive_override: bool = false
 
+## Agua F4: segundos continuos en agua peligrosa antes de devolver el
+## vehículo al punto de aparición.
+const DANGER_RESET_SECONDS := 1.5
+
+## Último punto/giro de aparición al entrar en modo conducción (para el
+## reinicio por agua peligrosa).
+var _last_drive_spawn: Vector3 = Vector3.ZERO
+var _last_drive_yaw: float = 0.0
+var _danger_elapsed: float = 0.0
+
+## Ajustes rápidos de game feel (Arcade A4), persistidos en user://settings.cfg.
+var _game_feel: Dictionary = {}
+
 @export var grid_cell_size: float = 1.0
 @export var floor_half_size: float = 22.0
 @export var spawn_position: Vector3 = Vector3(0, 1.5, 0)
@@ -96,7 +109,12 @@ func _ready() -> void:
 	_main_menu.drive_mode_requested.connect(_try_enter_drive)
 	_main_menu.fuel_consumption_toggled.connect(_on_fuel_consumption_toggled)
 	_main_menu.physics_mode_selected.connect(_on_physics_mode_selected)
+	_main_menu.game_feel_changed.connect(_on_game_feel_changed)
 	_main_menu.quit_requested.connect(func() -> void: get_tree().quit())
+
+	_game_feel = UserPreferences.load_game_feel()
+	if _main_menu.has_method("set_game_feel"):
+		_main_menu.call("set_game_feel", _game_feel)
 
 	var saved_mode := UserPreferences.load_physics_mode()
 	if _vehicle_spawner != null and "physics_mode" in _vehicle_spawner:
@@ -149,6 +167,26 @@ func _on_fuel_consumption_toggled(enabled: bool) -> void:
 		_mode_switch_menu.call("set_fuel_consumption_enabled", enabled)
 	if _main_menu != null and _main_menu.has_method("set_fuel_consumption_enabled"):
 		_main_menu.call("set_fuel_consumption_enabled", enabled)
+
+## Arcade A4: persiste y aplica en caliente los ajustes de game feel.
+func _on_game_feel_changed(settings: Dictionary) -> void:
+	_game_feel = UserPreferences.save_game_feel(settings)
+	_apply_game_feel_live()
+
+## Aplica los ajustes al backend Arcade del vehículo actual, si lo hay.
+## En Simulación se guardan para el próximo spawn Arcade.
+func _apply_game_feel_live() -> void:
+	if _vehicle_spawner == null:
+		return
+	var dc = _vehicle_spawner.get("drive_controller")
+	if dc == null:
+		return
+	var backend = dc.get("backend")
+	if backend == null or not ("steer_sensitivity" in backend):
+		return
+	backend.set("steer_sensitivity", float(_game_feel.get("steer_sensitivity", 1.0)))
+	backend.set("air_control_scale", float(_game_feel.get("air_control", 1.0)))
+	backend.set("suspension_stiffness_scale", float(_game_feel.get("suspension_stiffness", 1.0)))
 
 func _on_world_state_changed(has_terrain: bool, _has_roads: bool) -> void:
 	if _state == GameState.BUILD_TERRAIN:
@@ -327,12 +365,19 @@ func _try_enter_drive() -> void:
 		_terrain_build_mode.call("bake_voxel_for_drive", eff_spawn)
 	if _build_mode: _build_mode.visible = false; _build_mode.process_mode = Node.PROCESS_MODE_DISABLED
 
+	# Agua F4: recordar el spawn para poder devolver el vehículo si cae en agua
+	# peligrosa.
+	_last_drive_spawn = eff_spawn
+	_last_drive_yaw = yaw
+	_danger_elapsed = 0.0
+
 	if _vehicle_spawner and _vehicle_spawner.has_method("spawn_from_graph"):
 		_vehicle_spawner.call("spawn_from_graph", VehicleGraph, eff_spawn)
 		if has_custom and not is_zero_approx(yaw) and _vehicle_spawner.get("vehicle_root") != null:
 			(_vehicle_spawner.get("vehicle_root") as Node3D).rotation_degrees.y = yaw
 		var target := (_vehicle_spawner.get("chassis") if _vehicle_spawner.get("chassis") != null else _vehicle_spawner.get("vehicle_root")) as Node3D
 		if target != null and _camera != null: _cam_ctrl.attach(_camera, target)
+		_apply_game_feel_live()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _hud: _hud.visible = true
 	if _hud and _hud.has_method("set_drive_mode_hints"): _hud.call("set_drive_mode_hints")
@@ -390,3 +435,34 @@ func _process(delta: float) -> void:
 		return
 	_cam_ctrl.update_drive_camera(_camera, delta)
 	SceneSetupCamera.push_drive_telemetry(_hud, _vehicle_spawner)
+	_update_water_danger(delta)
+
+## Agua F4: si el vehículo permanece en `is_dangerous`, se devuelve al spawn.
+## El aviso continuo lo pinta el HUD con `water_telemetry_display`.
+func _update_water_danger(delta: float) -> void:
+	if _vehicle_spawner == null:
+		_danger_elapsed = 0.0
+		return
+	var ctrl: Variant = _vehicle_spawner.get("drive_controller")
+	if ctrl == null:
+		_danger_elapsed = 0.0
+		return
+	if not bool(ctrl.get("water_is_dangerous")):
+		_danger_elapsed = 0.0
+		return
+	_danger_elapsed += delta
+	if _danger_elapsed < DANGER_RESET_SECONDS:
+		return
+	_danger_elapsed = 0.0
+	_respawn_at_last_spawn()
+
+func _respawn_at_last_spawn() -> void:
+	if _vehicle_spawner == null or not _vehicle_spawner.has_method("spawn_from_graph"):
+		return
+	_vehicle_spawner.call("spawn_from_graph", VehicleGraph, _last_drive_spawn)
+	if not is_zero_approx(_last_drive_yaw) and _vehicle_spawner.get("vehicle_root") != null:
+		(_vehicle_spawner.get("vehicle_root") as Node3D).rotation_degrees.y = _last_drive_yaw
+	var target := (_vehicle_spawner.get("chassis") if _vehicle_spawner.get("chassis") != null else _vehicle_spawner.get("vehicle_root")) as Node3D
+	if target != null and _camera != null:
+		_cam_ctrl.attach(_camera, target)
+	_apply_game_feel_live()

@@ -11,6 +11,8 @@ extends "res://driving/backends/drive_backend.gd"
 const SurfaceDetector = preload("res://driving/surface_material_detector.gd")
 const SuspensionMeshBuilder = preload("res://core/meshes/suspension_mesh_builder.gd")
 const ArcadeDriftFX = preload("res://driving/backends/arcade_drift_fx.gd")
+const ArcadeSkidAudio = preload("res://driving/backends/arcade_skid_audio.gd")
+const ArcadeSkidMarks = preload("res://driving/backends/arcade_skid_marks.gd")
 
 var wheel_specs: Array[Dictionary] = []
 var chassis: RigidBody3D = null
@@ -37,6 +39,15 @@ var air_yaw_torque: float = 950.0
 var upright_strength: float = 3.2
 var upright_damping: float = 1.8
 
+## Ajustes rápidos de game feel (Arcade A4), persistidos en user://settings.cfg.
+var steer_sensitivity: float = 1.0       ## 0.5..1.5
+var air_control_scale: float = 1.0       ## 0.0..2.0
+var suspension_stiffness_scale: float = 1.0  ## 0.6..1.6
+
+var _skid_audio: ArcadeSkidAudio = null
+var _skid_marks: ArcadeSkidMarks = null
+var _drift_intensity: float = 0.0
+
 func get_backend_id() -> String:
 	return "arcade"
 
@@ -50,6 +61,14 @@ func configure(p_chassis: RigidBody3D, p_wheel_specs: Array[Dictionary], p_max_s
 	_was_grounded.fill(false)
 	_wheel_spin_angles.resize(wheel_specs.size())
 	_wheel_spin_angles.fill(0.0)
+	# A4: audio y marcas de derrape viven mientras viva el chasis.
+	_skid_audio = ArcadeSkidAudio.new()
+	_skid_audio.attach(chassis)
+	var parent: Node3D = null
+	if chassis != null:
+		parent = chassis.get_parent() as Node3D
+	if parent != null:
+		_skid_marks = ArcadeSkidMarks.create(parent)
 
 func apply_steering(
 	steer_input: float,
@@ -61,7 +80,7 @@ func apply_steering(
 	var steer_spd: float = float(cfg.get("steer_speed", 5.0)) * 1.4
 	var ret_spd: float = float(cfg.get("return_speed", 8.0)) * 1.3
 	var steer_scale: float = clampf(float(cfg.get("steer_scale", 1.0)), 0.1, 1.0)
-	var max_rad: float = deg_to_rad(max_steer_deg * steer_scale)
+	var max_rad: float = deg_to_rad(max_steer_deg * steer_scale) * clampf(steer_sensitivity, 0.5, 1.5)
 	var target_rad: float = -steer_input * max_rad
 	var rate: float = steer_spd if absf(steer_input) > 0.05 else ret_spd
 	steer_angle_rad = move_toward(steer_angle_rad, target_rad, rate * (1.0 / 60.0))
@@ -85,6 +104,15 @@ func apply_steering(
 func apply_traction_and_brakes(cmd: Dictionary) -> void:
 	if chassis == null or not is_instance_valid(chassis) or not chassis.is_inside_tree():
 		return
+	# A4: si el chasis entró al árbol después de configure(), enganchar aquí.
+	if _skid_audio == null:
+		_skid_audio = ArcadeSkidAudio.new()
+	if _skid_audio.player == null:
+		_skid_audio.attach(chassis)
+	if _skid_marks == null:
+		var marks_parent: Node3D = chassis.get_parent() as Node3D
+		if marks_parent != null:
+			_skid_marks = ArcadeSkidMarks.create(marks_parent)
 	var delta: float = maxf(float(cmd.get("delta", 1.0 / 60.0)), 0.0001)
 	var throttle: float = float(cmd.get("throttle", 0.0))
 	var steer: float = float(cmd.get("steer", 0.0))
@@ -113,6 +141,8 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 	var last_type: String = "asphalt"
 	var last_label: String = "🛣️ Asfalto"
 	var omega_sum: float = 0.0
+	var max_lat: float = 0.0
+	var stiffness: float = clampf(suspension_stiffness_scale, 0.6, 1.6)
 
 	var driven_count: int = 0
 	for ws in wheel_specs:
@@ -154,7 +184,7 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 			visual_dy = clampf(compression - rest_len * 0.4, -rest_len * 0.6, rest_len)
 
 			var normal_w: Vector3 = (hit.get("normal", Vector3.UP) as Vector3).normalized()
-			var spring_f: float = maxf(0.0, compression * spring_k + comp_vel * damper_c)
+			var spring_f: float = maxf(0.0, compression * spring_k * stiffness + comp_vel * damper_c * stiffness)
 			var offset := hit_pos - chassis.global_position
 			chassis.apply_force(normal_w * spring_f, offset)
 
@@ -174,6 +204,7 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 			var w_right := (right_w.rotated(up_w, w_steer) if is_front else right_w).normalized()
 			var v_long: float = pt_vel.dot(w_fwd)
 			var v_lat: float = pt_vel.dot(w_right)
+			max_lat = maxf(max_lat, absf(v_lat))
 
 			# 1. Agarre lateral (elimina efecto hielo)
 			var grip_lat: float = lateral_grip * clampf(mu / 1.05, 0.30, 1.35)
@@ -207,6 +238,8 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 			wheel_drifting = (absf(v_lat) > 1.8) or (brake and absf(v_long) > 3.0)
 			if wheel_drifting:
 				is_drifting = true
+				if _skid_marks != null:
+					_skid_marks.drop(i, hit_pos, normal_w, w_fwd, wheel_surf_type)
 			_wheel_spin_angles[i] += wheel_omega_signed * delta
 		else:
 			_prev_compressions[i] = 0.0
@@ -231,6 +264,9 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 		ArcadeDriftFX.update_wheel_particles(ws.get("drift_fx") as CPUParticles3D, wheel_drifting, wheel_surf_type)
 
 	avg_wheel_omega = omega_sum / maxf(float(n_wheels), 1.0)
+	_drift_intensity = clampf(max_lat / 4.0, 0.0, 1.0)
+	if _skid_audio != null:
+		_skid_audio.update(delta, is_drifting, last_type, _drift_intensity)
 	if grounded_count > 0:
 		is_airborne = false
 		dominant_surface_mu = mu_sum / float(grounded_count)
@@ -242,10 +278,11 @@ func apply_traction_and_brakes(cmd: Dictionary) -> void:
 		is_airborne = true
 		dominant_surface_display = "☁️ Aire (control A/D·W/S)"
 		_apply_upright_stabilization(up_w, 1.0)
+		var air_scale: float = clampf(air_control_scale, 0.0, 2.0)
 		if absf(throttle) > 0.05:
-			chassis.apply_torque(right_w * (-throttle * air_pitch_torque))
+			chassis.apply_torque(right_w * (-throttle * air_pitch_torque * air_scale))
 		if absf(steer) > 0.05:
-			chassis.apply_torque(up_w * (-steer * air_yaw_torque))
+			chassis.apply_torque(up_w * (-steer * air_yaw_torque * air_scale))
 
 func _apply_upright_stabilization(up_w: Vector3, scale: float) -> void:
 	var tilt_axis: Vector3 = up_w.cross(Vector3.UP)
